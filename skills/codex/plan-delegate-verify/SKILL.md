@@ -56,9 +56,11 @@ For every material lot define:
 - write scope;
 - 2–4 observable done criteria;
 - dependencies;
-- routing profile;
-- verification route;
-- risk: `standard | demanding | critical`.
+- operation category;
+- action consequence: `low | material | critical`;
+- concrete execution difficulty, or `none`;
+- routing decision;
+- verification route.
 
 Prevent concurrent agents from modifying overlapping resources unless explicitly
 safe.
@@ -79,10 +81,66 @@ Build a capability ladder dynamically from the current runtime, conceptually:
 
 `efficient → balanced → strong → frontier`
 
-Treat model capability and reasoning effort as separate dimensions.
+Collapse missing rungs and map every conceptual level to an actually available
+model. Treat model capability and reasoning effort as separate dimensions.
 
-For detailed routing and escalation rules, read
-`references/routing.md` **only when needed**.
+Read `references/routing.md` before the first delegation. Re-read the relevant
+sections when a route is non-obvious, a lot fails, or telemetry flags an anomaly.
+
+## Economic routing contract
+
+Classify the operation being delegated, not the repository or subject it studies.
+Use these initial routes, resolved against the runtime capability ladder:
+
+| Operation | Initial capability / effort |
+|---|---|
+| Extraction and mechanical checks | efficient / low |
+| Bounded synthesis and classification | efficient / low |
+| Implementation | balanced / medium |
+| Complex diagnosis with demonstrated difficulty | strong / medium |
+| Critical action with high real-world consequence | strongest suitable / high |
+
+These are starting routes, not model-name mappings. Choose the cheapest actual
+model in the resolved capability class and only supported effort levels.
+
+Judge three axes separately:
+
+1. **Operation** — transformation, synthesis, implementation, diagnosis, or
+   consequential action actually assigned to the child.
+2. **Execution difficulty** — ambiguity, non-local reasoning, conflicting
+   evidence, or other difficulty present in the assigned operation.
+3. **Action consequence** — damage caused if the delegated action or directly
+   relied-upon output is wrong.
+
+Domain complexity is context, not execution difficulty. Document volume, an
+unfamiliar codebase, infrastructure terminology, or a security-related subject
+does not alone justify a higher model or effort. Partition large inputs before
+upgrading. A read-only issue inventory and grouping task in a security repository
+starts as extraction plus bounded synthesis, not complex diagnosis or critical
+action.
+
+An immediate stronger route is allowed when a critical consequence or concrete,
+operation-specific difficulty is already demonstrated. Otherwise start at the
+category route and escalate only from observed evidence.
+
+## Pre-launch routing decision
+
+Before **every** child-agent launch, including planners, executors, verifiers,
+rework, and replacements, write one compact routing decision to the orchestration
+ledger and, when available, telemetry:
+
+`lot/attempt | operation | success criteria | resolved initial route | chosen model/capability/effort | basis and reason`
+
+Keep criteria to 1–4 short observable checks. `basis` is `initial`,
+`difficulty`, or `consequence`. Any capability or effort above the resolved
+initial route must cite either a concrete execution difficulty or a critical
+action consequence. Generic claims such as “security-sensitive”, “large”,
+“complex infrastructure”, or “important” are not evidence.
+
+Record this decision before calling the collaboration tool; do not reconstruct
+it after seeing the result. Normal routing decisions do not require user
+approval. Ask only when the underlying scope, authority, or external side effect
+requires user input under the governing task rules.
 
 ## Routing objective
 
@@ -90,8 +148,10 @@ Choose the route that minimizes expected total cost, not merely first-call cost:
 
 `execution + verification + P(failure) × rework + P(undetected failure) × consequence`
 
-Prefer the weakest configuration expected to pass reliably, but use a stronger
-first pass when cheap failure would invalidate expensive downstream work.
+Prefer the weakest configuration expected to pass reliably. Expensive downstream
+rework can change decomposition or verification, but it does not independently
+authorize a higher route: the pre-launch exception still needs demonstrated
+difficulty or critical consequence.
 
 Do not route all lots to one model by default.
 
@@ -120,9 +180,9 @@ Use deterministic evidence first: tests, lint, typecheck, builds, diffs, runtime
 probes, queries, calculations, schema validation, rendered outputs, or equivalent.
 
 Use semantic verification only when deterministic evidence is insufficient.
-When economically justified, use an independent verifier with stronger
-capability than the executor. Batch compatible verification when it remains
-clear and independently attributable.
+Route the verifier from its own operation, difficulty, and consequence; do not
+automatically make it stronger than the executor. Batch compatible verification
+when it remains clear and independently attributable.
 
 For detailed verification policy, read
 `references/verification.md` **only when needed**.
@@ -131,15 +191,21 @@ Every required criterion must end as `PASS`, `FAIL`, or `BLOCKED` with evidence.
 
 ## Failure handling
 
-Diagnose before escalating:
+Diagnose before escalating, using observed evidence:
 
-- specification/input failure → fix specification/input; do not upgrade blindly;
+- input/specification failure → correct the missing, stale, contradictory, or
+  ambiguous input; do not upgrade;
 - narrow instruction miss → retry same model and effort with failure evidence;
-- reasoning-depth failure → raise effort one supported step;
-- capability failure → raise model capability one step;
+- effort insufficiency → keep the model and raise effort one supported step;
+- capability insufficiency → keep effort appropriate and raise model capability
+  one step;
 - context failure → use a fresh context before upgrading.
 
 Change one dimension at a time unless evidence clearly justifies more.
+
+Do not diagnose capability insufficiency merely because the subject is complex
+or security-related. Record the failed criterion and the evidence that separates
+an input problem, insufficient effort, and insufficient capability.
 
 Allow at most two targeted rework attempts for the same diagnosed failure mode
 before re-planning the lot or decomposition.
@@ -164,7 +230,7 @@ Maintain a compact orchestration ledger containing:
 - current lots and dependencies;
 - material discoveries / changed assumptions;
 - relevant artifacts and verification evidence;
-- routing / retry / escalation history;
+- compact pre-launch routing decisions plus retry / escalation history;
 - remaining objective.
 
 At epoch boundaries compact the ledger rather than carrying full child-agent
@@ -172,11 +238,13 @@ transcripts forward.
 
 ## Telemetry
 
-Record every child-agent planner, executor, verifier, retry, and replacement
-through `scripts/telemetry.py` when writable temporary storage is available.
-Keep telemetry outside the user's repository unless explicitly requested.
+Record the compact decision before every child-agent planner, executor, verifier,
+retry, and replacement, then pair its outcome through `scripts/telemetry.py`
+when writable temporary storage is available. Keep telemetry outside the user's
+repository unless explicitly requested.
 
-Telemetry must track routing behavior without inflating the model context.
+Telemetry must track routing behavior without inflating the model context. Store
+short criteria and reasons, not prompts, transcripts, or chain-of-thought.
 
 For the schema, commands, metrics, anomaly rules, and final audit format, read
 `references/telemetry.md` **when initializing telemetry, when diagnosing routing,

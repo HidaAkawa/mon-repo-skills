@@ -40,8 +40,9 @@ chaque vague, jalon ou compaction de contexte jusqu'à ce que l'objectif soit
    que tous les critères globaux ne sont pas satisfaits.
 
 Chaque lot précise sa mission, ses entrées, son périmètre d'écriture, ses
-critères de fin, ses dépendances, son routage et son niveau de risque. Deux
-agents ne modifient jamais simultanément les mêmes fichiers.
+critères de fin, ses dépendances, sa catégorie d'opération, la conséquence de
+l'action, la difficulté concrète éventuelle et son routage. Deux agents ne
+modifient jamais simultanément les mêmes fichiers.
 
 ## Budget, routage et télémétrie
 
@@ -55,10 +56,22 @@ Il ne contient aucun identifiant de modèle figé. Les modèles, niveaux d'effor
 et limites de concurrence sont découverts dans le contrat d'outils actif. Une
 capacité absente ou impossible à classer est héritée de la session et signalée.
 
-Le script `scripts/telemetry.py` enregistre hors du dépôt les rôles, modèles,
-niveaux d'effort, reprises et escalades. Son rapport final permet de détecter le
-sous-routage, le sur-routage ou un abandon progressif de la délégation. Les
-tokens et crédits ne sont consignés que si la plateforme les expose réellement.
+Le routage porte sur l'opération réellement déléguée, pas sur le prestige ou la
+complexité du domaine étudié. Le volume documentaire, un dépôt d'infrastructure
+ou un sujet de sécurité ne suffisent pas à monter de niveau. Une difficulté
+d'exécution concrète ou une conséquence critique peut en revanche justifier
+immédiatement un modèle plus puissant.
+
+Avant chaque lancement, une décision compacte consigne l'opération, les critères
+de réussite, la route initiale résolue, le modèle et l'effort retenus, ainsi que
+la justification du niveau. Ce choix opérationnel ne déclenche pas à lui seul
+une demande d'approbation utilisateur.
+
+Le script `scripts/telemetry.py` enregistre hors du dépôt cette décision avant le
+lancement, puis son résultat, sous le même identifiant de tentative. Son rapport
+agrégé permet de détecter le sous-routage, le sur-routage ou un abandon progressif
+de la délégation sans imprimer un journal verbeux. Les tokens et crédits ne sont
+consignés que si la plateforme les expose réellement.
 
 ## Garanties
 
@@ -68,7 +81,10 @@ tokens et crédits ne sont consignés que si la plateforme les expose réellemen
 - Les résultats sont vérifiés critère par critère avec `PASS`, `FAIL` ou
   `BLOCKED`.
 - Les reprises sont ciblées, diagnostiquées et limitées à deux par lot.
-- Les échecs sont classés avant toute hausse de modèle ou d'effort.
+- Les problèmes d'entrée, d'effort et de capacité sont distingués avant toute
+  hausse de modèle ou d'effort.
+- Toute route supérieure à la route initiale cite une difficulté d'exécution
+  concrète ou une conséquence critique.
 - Aucun résultat n'est déclaré terminé tant qu'un critère requis reste non
   vérifié ou bloqué sans explication.
 
@@ -84,6 +100,8 @@ plan-delegate-verify/
 │   ├── routing.md
 │   ├── telemetry.md
 │   └── verification.md
-└── scripts/
-    └── telemetry.py
+├── scripts/
+│   └── telemetry.py
+└── tests/
+    └── test_telemetry.py
 ```

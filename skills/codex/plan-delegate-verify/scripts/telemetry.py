@@ -21,6 +21,34 @@ ROLES = ("planner", "executor", "verifier", "rework", "replacement")
 RESULTS = ("PASS", "FAIL", "BLOCKED", "CANCELLED", "UNKNOWN")
 CAPABILITIES = ("efficient", "balanced", "strong", "frontier", "unknown")
 MATERIAL = ("yes", "no", "unknown")
+OPERATIONS = (
+    "extraction_mechanical",
+    "synthesis_classification",
+    "implementation",
+    "complex_diagnosis",
+    "critical_action",
+)
+CONSEQUENCES = ("low", "material", "critical")
+ROUTE_BASES = ("initial", "difficulty", "consequence")
+ESCALATION_REASONS = (
+    "input_failure",
+    "instruction_miss",
+    "effort_failure",
+    "capability_failure",
+    "context_failure",
+    "tool_failure",
+    "other",
+)
+CAPABILITY_RANK = {name: rank for rank, name in enumerate(CAPABILITIES[:-1])}
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+EFFORT_RANK = {name: rank for rank, name in enumerate(EFFORTS)}
+INITIAL_ROUTES = {
+    "extraction_mechanical": ("efficient", "low"),
+    "synthesis_classification": ("efficient", "low"),
+    "implementation": ("balanced", "medium"),
+    "complex_diagnosis": ("strong", "medium"),
+    "critical_action": ("frontier", "high"),
+}
 
 
 def now() -> str:
@@ -55,17 +83,99 @@ def load_events(path: Path) -> list[dict[str, Any]]:
     return events
 
 
+def is_higher(value: str | None, baseline: str | None,
+              ranks: dict[str, int]) -> bool:
+    """Return whether a known route value is above its resolved baseline."""
+    if value not in ranks or baseline not in ranks:
+        return False
+    return ranks[value] > ranks[baseline]
+
+
+def materialize_turns(
+    records: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Pair pre-launch decisions with outcomes while accepting legacy events."""
+    decisions: dict[str, tuple[int, dict[str, Any]]] = {}
+    outcome_ids: set[str] = set()
+    turns: list[tuple[int, dict[str, Any]]] = []
+    duplicate_decisions = 0
+    duplicate_outcomes = 0
+    orphan_outcomes = 0
+    outcomes_before_decisions = 0
+
+    for index, event in enumerate(records):
+        if event.get("phase") != "decision":
+            continue
+        attempt_id = event.get("attempt_id")
+        if not attempt_id or attempt_id in decisions:
+            duplicate_decisions += 1
+            continue
+        decisions[str(attempt_id)] = (index, event)
+
+    for index, event in enumerate(records):
+        phase = event.get("phase")
+        if phase == "decision":
+            continue
+        if phase != "outcome":
+            turns.append((index, event))
+            continue
+
+        attempt_id = str(event.get("attempt_id") or "")
+        if not attempt_id or attempt_id not in decisions:
+            orphan_outcomes += 1
+            turns.append((index, event))
+            continue
+        if attempt_id in outcome_ids:
+            duplicate_outcomes += 1
+            continue
+
+        decision_index, decision = decisions[attempt_id]
+        if decision_index >= index:
+            outcomes_before_decisions += 1
+        merged = {**decision, **event}
+        merged["decision_timestamp"] = decision.get("timestamp")
+        merged["outcome_timestamp"] = event.get("timestamp")
+        turns.append((index, merged))
+        outcome_ids.add(attempt_id)
+
+    pending_decisions = sorted(set(decisions) - outcome_ids)
+    turns.sort(key=lambda item: item[0])
+    integrity = {
+        "records": len(records),
+        "decisions": len(decisions),
+        "matched_outcomes": len(outcome_ids),
+        "legacy_or_unpaired_turns": len(turns) - len(outcome_ids),
+        "orphan_outcomes": orphan_outcomes,
+        "pending_decisions": len(pending_decisions),
+        "pending_attempt_ids": pending_decisions[:5],
+        "duplicate_decisions": duplicate_decisions,
+        "duplicate_outcomes": duplicate_outcomes,
+        "outcomes_before_decisions": outcomes_before_decisions,
+    }
+    return [event for _, event in turns], integrity
+
+
 def pct(n: int | float, d: int | float) -> float | None:
     return None if not d else round(100.0 * n / d, 1)
 
 
 def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
+    turns, integrity = materialize_turns(events)
     by_model = Counter()
     by_capability = Counter()
     by_effort = Counter()
     by_role = Counter()
     by_result = Counter()
+    by_operation = Counter()
+    by_route_basis = Counter()
+    by_consequence = Counter()
     escalation_matrix = Counter()
+
+    upward_exceptions = 0
+    undocumented_upgrades = 0
+    low_cost_premium_without_evidence = 0
+    baseline_adjustments = 0
+    undocumented_baseline_adjustments = 0
 
     token_totals = Counter()
     credit_total = 0.0
@@ -76,12 +186,50 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
     cycles_with_delegated_material = set()
     orchestrator_material = 0
 
-    for e in events:
+    for e in turns:
         by_model[e.get("model") or "unknown"] += 1
         by_capability[e.get("capability") or "unknown"] += 1
         by_effort[e.get("effort") or "unknown"] += 1
         by_role[e.get("role") or "unknown"] += 1
         by_result[e.get("result") or "UNKNOWN"] += 1
+        by_operation[e.get("operation") or e.get("category") or "unknown"] += 1
+        by_route_basis[e.get("route_basis") or "unknown"] += 1
+        by_consequence[e.get("consequence") or "unknown"] += 1
+
+        operation = e.get("operation")
+        if operation in INITIAL_ROUTES:
+            canonical_capability, canonical_effort = INITIAL_ROUTES[operation]
+            if (
+                e.get("baseline_capability") != canonical_capability
+                or e.get("baseline_effort") != canonical_effort
+            ):
+                baseline_adjustments += 1
+                if not e.get("baseline_evidence"):
+                    undocumented_baseline_adjustments += 1
+
+        upward = is_higher(
+            e.get("capability"), e.get("baseline_capability"), CAPABILITY_RANK
+        ) or is_higher(e.get("effort"), e.get("baseline_effort"), EFFORT_RANK)
+        if upward:
+            upward_exceptions += 1
+            basis = e.get("route_basis")
+            documented = (
+                basis == "difficulty" and bool(e.get("difficulty_evidence"))
+            ) or (
+                basis == "consequence"
+                and e.get("consequence") == "critical"
+                and bool(e.get("consequence_evidence"))
+            )
+            if not documented:
+                undocumented_upgrades += 1
+
+        if (
+            e.get("operation")
+            in {"extraction_mechanical", "synthesis_classification"}
+            and e.get("capability") in {"strong", "frontier"}
+            and e.get("route_basis") not in {"difficulty", "consequence"}
+        ):
+            low_cost_premium_without_evidence += 1
 
         if e.get("lot"):
             lot_events[str(e["lot"])].append(e)
@@ -152,13 +300,26 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
     premium = by_capability["strong"] + by_capability["frontier"]
 
     report = {
-        "events": len(events),
+        "events": len(turns),
+        "telemetry_records": len(events),
         "completed_lots": completed_lots,
         "by_model": dict(by_model),
         "by_capability": dict(by_capability),
         "by_effort": dict(by_effort),
         "by_role": dict(by_role),
         "by_result": dict(by_result),
+        "by_operation": dict(by_operation),
+        "by_route_basis": dict(by_route_basis),
+        "by_consequence": dict(by_consequence),
+        "routing_decisions": {
+            "coverage_pct": pct(integrity["matched_outcomes"], len(turns)),
+            "baseline_adjustments": baseline_adjustments,
+            "undocumented_baseline_adjustments": undocumented_baseline_adjustments,
+            "upward_exceptions": upward_exceptions,
+            "undocumented_upgrades": undocumented_upgrades,
+            "low_cost_premium_without_evidence": low_cost_premium_without_evidence,
+            "integrity": integrity,
+        },
         "first_pass": {
             "passed": first_pass_pass,
             "total": completed_lots,
@@ -183,7 +344,7 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
             ),
             "orchestrator_material_events": orchestrator_material,
         },
-        "premium_capability_share_pct": pct(premium, len(events)),
+        "premium_capability_share_pct": pct(premium, len(turns)),
         "platform_usage": {
             **dict(token_totals),
             "credits": round(credit_total, 4) if credits_seen else None,
@@ -199,6 +360,38 @@ def diagnostics(r: dict[str, Any]) -> list[str]:
     fp = r["first_pass"]["rate_pct"]
     er = r["escalation"]["rate_pct"]
     dc = r["delegation"]["continuity_pct"]
+    routing = r["routing_decisions"]
+    integrity = routing["integrity"]
+
+    coverage = routing["coverage_pct"]
+    if r["events"] and coverage is not None and coverage < 100:
+        out.append(
+            "Routing decision coverage is incomplete; every child launch needs "
+            "a pre-launch decision."
+        )
+    if routing["undocumented_upgrades"]:
+        out.append(
+            "Possible over-routing: upward route exceptions lack concrete "
+            "difficulty or critical-consequence evidence."
+        )
+    if routing["undocumented_baseline_adjustments"]:
+        out.append(
+            "Possible over-routing: category baselines were changed without "
+            "runtime-availability evidence."
+        )
+    if routing["low_cost_premium_without_evidence"]:
+        out.append(
+            "Possible over-routing: strong/frontier capacity was used for "
+            "extraction or bounded synthesis without an evidence-backed exception."
+        )
+    if integrity["orphan_outcomes"] or integrity["outcomes_before_decisions"]:
+        out.append("Telemetry ordering error: an outcome lacks a prior decision.")
+    if integrity["duplicate_decisions"] or integrity["duplicate_outcomes"]:
+        out.append("Telemetry integrity error: duplicate attempt records exist.")
+    if integrity["pending_decisions"]:
+        out.append(
+            f"{integrity['pending_decisions']} routing decision(s) have no recorded outcome."
+        )
 
     if fp is not None and fp < 65:
         out.append("Possible under-routing: overall first-pass success is below 65%.")
@@ -224,7 +417,10 @@ def diagnostics(r: dict[str, Any]) -> list[str]:
 def print_report(r: dict[str, Any]) -> None:
     print("ROUTING AUDIT")
     print("=" * 60)
-    print(f"Events: {r['events']}  | Completed lots: {r['completed_lots']}")
+    print(
+        f"Child turns: {r['events']}  | Telemetry records: "
+        f"{r['telemetry_records']}  | Completed lots: {r['completed_lots']}"
+    )
     print()
 
     def section(title: str, data: dict[str, Any]):
@@ -238,6 +434,26 @@ def print_report(r: dict[str, Any]) -> None:
     section("By capability", r["by_capability"])
     section("By effort", r["by_effort"])
     section("By role", r["by_role"])
+    section("By operation", r["by_operation"])
+
+    routing = r["routing_decisions"]
+    integrity = routing["integrity"]
+    print("Pre-launch routing decisions")
+    print("-" * 28)
+    print(f"Coverage: {routing['coverage_pct']}%")
+    print(f"Runtime baseline adjustments: {routing['baseline_adjustments']}")
+    print(
+        "Undocumented baseline adjustments: "
+        f"{routing['undocumented_baseline_adjustments']}"
+    )
+    print(f"Upward exceptions: {routing['upward_exceptions']}")
+    print(f"Undocumented upgrades: {routing['undocumented_upgrades']}")
+    print(
+        "Low-cost operations on premium capacity without evidence: "
+        f"{routing['low_cost_premium_without_evidence']}"
+    )
+    print(f"Pending decisions: {integrity['pending_decisions']}")
+    print()
 
     fp = r["first_pass"]
     print("Routing quality")
@@ -285,7 +501,135 @@ def cmd_init(args):
     print(path)
 
 
+def cmd_decide(args):
+    path = Path(args.file).expanduser()
+    records = load_events(path)
+    attempt_id = args.attempt_id or uuid.uuid4().hex[:12]
+    if any(e.get("attempt_id") == attempt_id for e in records):
+        raise SystemExit(f"Attempt id already exists: {attempt_id}")
+
+    criteria = [criterion.strip() for criterion in args.criterion if criterion.strip()]
+    if not 1 <= len(criteria) <= 4:
+        raise SystemExit("A routing decision requires 1 to 4 non-empty criteria.")
+    routing_reason = args.routing_reason.strip()
+    difficulty_evidence = (args.difficulty_evidence or "").strip() or None
+    consequence_evidence = (args.consequence_evidence or "").strip() or None
+    baseline_evidence = (args.baseline_evidence or "").strip() or None
+    if not routing_reason:
+        raise SystemExit("A routing decision requires a non-empty level justification.")
+
+    canonical_capability, canonical_effort = INITIAL_ROUTES[args.operation]
+    if (
+        args.baseline_capability != canonical_capability
+        or args.baseline_effort != canonical_effort
+    ) and not baseline_evidence:
+        raise SystemExit(
+            "A resolved baseline that differs from the category route requires "
+            "--baseline-evidence describing runtime availability."
+        )
+
+    upward = is_higher(
+        args.capability, args.baseline_capability, CAPABILITY_RANK
+    ) or is_higher(args.effort, args.baseline_effort, EFFORT_RANK)
+
+    if args.route_basis == "difficulty" and not difficulty_evidence:
+        raise SystemExit("A difficulty exception requires --difficulty-evidence.")
+    if args.route_basis == "consequence":
+        if args.consequence != "critical" or not consequence_evidence:
+            raise SystemExit(
+                "A consequence route requires --consequence critical and "
+                "--consequence-evidence."
+            )
+    if args.consequence == "critical" and args.route_basis != "consequence":
+        raise SystemExit("Critical consequence must use --route-basis consequence.")
+    if args.operation == "complex_diagnosis" and args.route_basis != "difficulty":
+        raise SystemExit("complex_diagnosis requires an evidence-backed difficulty route.")
+    if args.operation == "critical_action" and args.route_basis != "consequence":
+        raise SystemExit("critical_action requires an evidence-backed consequence route.")
+    if upward and args.route_basis == "initial":
+        raise SystemExit(
+            "A route above the resolved baseline requires difficulty or "
+            "critical-consequence evidence."
+        )
+    if upward and args.escalation_reason == "input_failure":
+        raise SystemExit("An input failure must be corrected, not routed upward.")
+
+    event = {
+        "timestamp": now(),
+        "phase": "decision",
+        "attempt_id": attempt_id,
+        "cycle": args.cycle,
+        "epoch": args.epoch,
+        "lot": args.lot,
+        "role": args.role,
+        "operation": args.operation,
+        "success_criteria": criteria,
+        "consequence": args.consequence,
+        "material": args.material,
+        "model": args.model,
+        "capability": args.capability,
+        "effort": args.effort,
+        "baseline_capability": args.baseline_capability,
+        "baseline_effort": args.baseline_effort,
+        "baseline_evidence": baseline_evidence,
+        "route_basis": args.route_basis,
+        "routing_reason": routing_reason,
+        "difficulty_evidence": difficulty_evidence,
+        "consequence_evidence": consequence_evidence,
+        "initial_model": args.initial_model,
+        "initial_effort": args.initial_effort,
+        "escalation_from": args.escalation_from,
+        "escalation_to": args.escalation_to,
+        "escalation_reason": args.escalation_reason,
+    }
+    event = {k: v for k, v in event.items() if v is not None}
+    append_event(path, event)
+    print(attempt_id)
+
+
 def cmd_record(args):
+    path = Path(args.file).expanduser()
+    if args.attempt_id:
+        records = load_events(path)
+        decisions = [
+            e
+            for e in records
+            if e.get("phase") == "decision" and e.get("attempt_id") == args.attempt_id
+        ]
+        if len(decisions) != 1:
+            raise SystemExit(
+                f"Expected one prior decision for attempt {args.attempt_id}; "
+                f"found {len(decisions)}."
+            )
+        if any(
+            e.get("phase") == "outcome" and e.get("attempt_id") == args.attempt_id
+            for e in records
+        ):
+            raise SystemExit(f"Outcome already recorded for attempt {args.attempt_id}.")
+
+        event = {
+            "timestamp": now(),
+            "phase": "outcome",
+            "attempt_id": args.attempt_id,
+            "result": args.result,
+            "verification": args.verification,
+            "retry": args.retry,
+            "escalation_from": args.escalation_from,
+            "escalation_to": args.escalation_to,
+            "escalation_reason": args.escalation_reason,
+            "input_tokens": args.input_tokens,
+            "cached_input_tokens": args.cached_input_tokens,
+            "output_tokens": args.output_tokens,
+            "total_tokens": args.total_tokens,
+            "credits": args.credits,
+        }
+        event = {k: v for k, v in event.items() if v is not None}
+        append_event(path, event)
+        return
+
+    if not args.role:
+        raise SystemExit("Legacy standalone record requires --role.")
+
     event = {
         "timestamp": now(),
         "cycle": args.cycle,
@@ -314,7 +658,7 @@ def cmd_record(args):
         "credits": args.credits,
     }
     event = {k: v for k, v in event.items() if v is not None}
-    append_event(Path(args.file).expanduser(), event)
+    append_event(path, event)
 
 
 def cmd_report(args):
@@ -333,13 +677,56 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--file", help="Optional explicit JSONL path.")
     s.set_defaults(func=cmd_init)
 
+    s = sub.add_parser(
+        "decide", help="Record and validate a compact pre-launch routing decision."
+    )
+    s.add_argument("--file", required=True)
+    s.add_argument("--attempt-id", help="Optional stable id; generated when omitted.")
+    s.add_argument("--cycle", type=int)
+    s.add_argument("--epoch", type=int)
+    s.add_argument("--lot", required=True)
+    s.add_argument("--role", required=True, choices=ROLES)
+    s.add_argument("--operation", required=True, choices=OPERATIONS)
+    s.add_argument(
+        "--criterion",
+        action="append",
+        required=True,
+        help="Short observable success criterion; repeat 1 to 4 times.",
+    )
+    s.add_argument("--consequence", default="low", choices=CONSEQUENCES)
+    s.add_argument("--material", default="unknown", choices=MATERIAL)
+    s.add_argument("--model", required=True)
+    s.add_argument("--capability", required=True, choices=CAPABILITIES[:-1])
+    s.add_argument("--effort", required=True, choices=EFFORTS)
+    s.add_argument(
+        "--baseline-capability", required=True, choices=CAPABILITIES[:-1]
+    )
+    s.add_argument("--baseline-effort", required=True, choices=EFFORTS)
+    s.add_argument(
+        "--baseline-evidence",
+        help="Required when runtime availability changes the category baseline.",
+    )
+    s.add_argument("--route-basis", default="initial", choices=ROUTE_BASES)
+    s.add_argument("--routing-reason", required=True)
+    s.add_argument("--difficulty-evidence")
+    s.add_argument("--consequence-evidence")
+    s.add_argument("--initial-model")
+    s.add_argument("--initial-effort")
+    s.add_argument("--escalation-from")
+    s.add_argument("--escalation-to")
+    s.add_argument("--escalation-reason", choices=ESCALATION_REASONS)
+    s.set_defaults(func=cmd_decide)
+
     s = sub.add_parser("record", help="Append one telemetry event.")
     s.add_argument("--file", required=True)
+    s.add_argument(
+        "--attempt-id",
+        help="Pair this outcome with a decision; omit only for legacy events.",
+    )
     s.add_argument("--cycle", type=int)
     s.add_argument("--epoch", type=int)
     s.add_argument("--lot")
-    s.add_argument("--role", required=True,
-                   choices=ROLES + ("orchestrator",))
+    s.add_argument("--role", choices=ROLES + ("orchestrator",))
     s.add_argument("--category")
     s.add_argument("--risk", choices=("standard", "demanding", "critical"))
     s.add_argument("--material", default="unknown", choices=MATERIAL)

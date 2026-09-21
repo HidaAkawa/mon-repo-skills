@@ -29,15 +29,21 @@ Examples:
 ## Semantic verification
 
 Use semantic review when correctness involves architecture, nuanced requirements,
-security reasoning, subtle regressions, complex analysis, or other properties
-that deterministic checks do not fully establish.
+subtle cross-component attack reasoning, regressions, complex analysis, or other
+properties that deterministic checks do not fully establish.
 
-When cost-effective, prefer an independent verifier with a higher capability
-class than the executor:
+Route verification from the verification operation itself. Do not automatically
+select a higher capability than the executor. A bounded comparison against an
+explicit rubric can use the economic synthesis route even when it verifies work
+about security or infrastructure. Use a stronger verifier only when the
+unverified criterion contains demonstrated semantic difficulty or the result has
+critical consequences; record that evidence in the verifier's own pre-launch
+routing decision.
 
-- efficient executor → balanced verifier;
-- balanced executor → strong verifier;
-- strong executor → frontier verifier.
+Executor capability is a weak signal, not a routing rule. Prefer an independent
+fresh context at the cheapest reliable route. Raise verifier capability when
+the attempt must falsify subtle non-local reasoning, reconcile conflicting
+primary evidence, or guard a documented critical action.
 
 If the executor already used the strongest available model:
 - use a fresh verification context;
@@ -90,13 +96,18 @@ evidence depended on the failed implementation.
 A verification failure that changes architecture, assumptions, dependencies, or
 scope triggers re-planning before further downstream material work.
 
-## Critical work
+## Critical consequences
 
-For security, data-loss, financial, safety, irreversible-external-action, or
-major architectural-lock-in risk:
+For work whose failure can directly cause data loss, financial or safety harm,
+privilege exposure, irreversible external action, or major architectural lock-in:
 
 - do not deliberately under-route merely to save quota;
 - require deterministic evidence where possible;
 - require independent semantic review when semantics matter;
 - use fresh verifier context;
 - resolve conflicting evidence from primary sources before proceeding.
+
+Classify criticality from the action and use of the result, not from topic words.
+A read-only inventory of issues in a security repository is ordinary documentary
+work unless its output will directly authorize a critical action without a later
+safety gate. Large input volume changes batching, not verifier capability.

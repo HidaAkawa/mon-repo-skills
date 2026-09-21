@@ -1,7 +1,8 @@
 # Routing and Escalation Reference
 
-Read this reference when the current routing decision is non-obvious, when a lot
-fails, or when telemetry suggests systematic under- or over-routing.
+Read this reference before the first delegation. Revisit the relevant section
+when a route is non-obvious, a lot fails, or telemetry suggests systematic
+under- or over-routing.
 
 ## Goal
 
@@ -9,91 +10,184 @@ Minimize expected total cost:
 
 `execution_cost + verification_cost + P(failure)*rework_cost + P(undetected_failure)*consequence_cost`
 
+`consequence_cost` comes from what the delegated action or directly relied-upon
+output can cause. It does not come from the prestige, vocabulary, or general
+complexity of the domain being studied.
+
 Do not optimize for a predetermined model distribution.
 
-## Capability profiles
+## Separate the routing axes
 
-Build the ladder dynamically from the models exposed by the runtime:
+Assess these independently:
+
+1. **Operation category** — the work the child will actually execute.
+2. **Execution difficulty** — concrete reasoning or tool difficulty inside that
+   work.
+3. **Action consequence** — the impact of a wrong action or a wrong output that
+   will be used without a later safety gate.
+
+A complicated repository can still present a simple extraction task. Conversely,
+a short input can require difficult diagnosis. A security-related subject is not
+automatically a critical action, and a large corpus is not automatically a hard
+reasoning problem.
+
+Evidence of execution difficulty can include mutually inconsistent authoritative
+sources that must be reconciled, non-local causal reasoning demonstrated by
+traces, a proof obligation, or a prior comparable attempt that failed for a
+diagnosed effort or capability reason.
+
+The following are not sufficient on their own:
+
+- many files, issues, or pages;
+- security, infrastructure, cryptography, legal, or financial vocabulary;
+- an unfamiliar repository or technology;
+- generic labels such as “complex”, “important”, or “sensitive”;
+- a preference to be extra safe.
+
+For volume, partition, paginate, or parallelize first. For missing or ambiguous
+inputs, repair the inputs first.
+
+## Runtime-relative capability profiles
+
+Build the capability ladder only from models exposed by the active collaboration
+tool, conceptually:
 
 `efficient → balanced → strong → frontier`
 
-Use only actual model identifiers supported by the collaboration tool.
+Use only actual model identifiers and supported reasoning-effort levels. Collapse
+missing rungs; never invent a model. If a conceptual starting rung is absent,
+resolve it to the cheapest available model expected to meet it and record that
+resolved route as the baseline for the attempt. If the resolved baseline differs
+from the category table, cite the relevant runtime availability in baseline
+evidence; a domain label is not valid baseline evidence.
 
-Reasoning effort is a separate ladder:
+Capability and effort are separate. Choose the lowest supported effort expected
+to work at the selected capability. Do not increase both dimensions merely for
+convenience.
 
-`low → medium → high → xhigh`
+## Initial routes by operation
 
-Use only effort levels actually supported.
+| Operation category | Includes | Initial route |
+|---|---|---|
+| `extraction_mechanical` | Listing, filtering, counting, field extraction, deterministic comparison, test/lint/build execution, schema checks | Efficient / low |
+| `synthesis_classification` | Bounded summarization, deduplication, grouping, labeling, or ranking against an explicit rubric | Efficient / low |
+| `implementation` | Ordinary code or artifact changes with testable acceptance criteria | Balanced / medium |
+| `complex_diagnosis` | Non-local causality, conflicting evidence, subtle architecture or security reasoning whose difficulty is demonstrated | Strong / medium |
+| `critical_action` | Production, destructive, irreversible, privileged, secret-bearing, or similarly high-consequence action | Strongest suitable / high |
 
-## Initial route
+The initial route is resolved against the actual runtime. Down-route when the
+lot is unusually bounded and still reliable. An upward exception must use one of
+these bases:
 
-| Lot profile | Starting route |
-|---|---|
-| Mechanical, deterministic, repetitive, easy to test | Efficient / low |
-| Bounded code, structured analysis, normal documentation | Efficient or balanced / low-medium |
-| Non-trivial multi-file implementation or debugging | Balanced / medium-high |
-| Ambiguous, nuanced, costly to redo | Strong / medium-high |
-| Critical security, irreversible effect, major dependency bottleneck | Strongest suitable / high |
-| Exceptionally difficult after evidence-backed failures | Frontier / justified effort |
+- `difficulty` — cite the concrete difficulty in the assigned operation;
+- `consequence` — cite the critical consequence of a wrong action or directly
+  relied-upon output.
 
-Input size alone is not a reason to upgrade.
+`complex_diagnosis` requires difficulty evidence. `critical_action` requires a
+critical consequence and consequence evidence. A read-only output is critical
+only when it will directly drive an imminent high-consequence action without an
+adequate later safety gate; state that dependency explicitly.
 
-A stronger first pass is justified when downstream rework is expensive enough
-that an underpowered attempt has higher expected total cost.
+## Mandatory decision before launch
+
+Before every child-agent call, including planner, verifier, rework, and
+replacement calls, record one compact decision:
+
+```text
+L3/a1 | synthesis_classification | success: all issue IDs accounted for; groups
+have explicit rationale | baseline: efficient/low | route: <model>
+efficient/low | basis: initial — bounded read-only classification
+```
+
+Keep this to one compact record with 1–4 observable success criteria. Record:
+
+- operation category;
+- success criteria;
+- resolved baseline capability and effort;
+- exact model, capability class, and effort selected;
+- basis and short level justification;
+- concrete difficulty or consequence evidence for an upward exception.
+
+Write the record before launch. Do not ask the user to approve normal routing;
+approval is governed by the delegated action, not by model selection.
+
+## Scenario checks
+
+Use these as routing tests, not as model-name prescriptions:
+
+| Scenario | Expected initial route | Why |
+|---|---|---|
+| Inventory issue fields in a security repository | `extraction_mechanical`, efficient/low | Read-only structured extraction; “security” describes the repository, not the operation |
+| Group those issues using an explicit taxonomy | `synthesis_classification`, efficient/low | Bounded documentary judgment; escalate only if concrete conflicting semantics appear |
+| Inventory a very large issue set | Partitioned `extraction_mechanical`, efficient/low | Volume changes decomposition, not reasoning capability |
+| Implement an ordinary multi-file feature with tests | `implementation`, balanced/medium | Material construction and integration with deterministic checks |
+| Diagnose an intermittent distributed race from conflicting traces | `complex_diagnosis`, strong/medium | Non-local causality is concrete difficulty |
+| Rotate production credentials | `critical_action`, strongest suitable/high | A wrong action has immediate privileged and potentially irreversible consequences |
+
+The first two scenarios remain at their initial economic routes even when the
+repository contains sophisticated security or infrastructure code. A higher
+route needs evidence about the delegated analysis itself.
 
 ## Escalation diagnosis
 
-### Specification/input failure
-Examples: wrong requirement, stale file, missing dependency, invalid assumption.
+### Input/specification failure
 
-Action: correct the source of truth, then reroute. Do not upgrade automatically.
+Examples: wrong requirement, stale source, missing field, contradictory rubric,
+or unavailable dependency.
+
+Action: correct the input or source of truth, then reroute. Do not upgrade.
 
 ### Narrow instruction miss
+
 The model appears capable but missed a bounded instruction.
 
 Action: same model, same effort, targeted retry with concrete failure evidence.
 
-### Reasoning-depth failure
-The model understood the problem but reasoning was insufficient.
+### Effort insufficiency
 
-Action: keep model, raise effort one supported step.
+The inputs are adequate and the model capability remains suitable, but the
+observed reasoning is incomplete or shallow.
 
-### Capability failure
-Evidence indicates the current capability is unreliable for this lot.
+Action: keep the model and raise effort one supported step.
 
-Action: move one model capability step up, with appropriate effort.
+### Capability insufficiency
+
+Evidence shows that the model cannot reliably perform the operation despite
+adequate inputs, a clean context, appropriate effort, and targeted feedback.
+
+Action: move one capability step up and retain the lowest adequate effort.
 
 ### Context failure
+
 The agent appears confused by accumulated or irrelevant context.
 
-Action: fresh context, same capability first.
+Action: use a fresh context at the same capability and effort first.
 
 ## Escalation discipline
 
-Prefer one-dimensional steps:
+Change one dimension at a time. Do not jump from the resolved initial route to
+the strongest model and highest effort unless critical consequence evidence or a
+demonstrated difficulty independently warrants that initial route.
 
-`efficient-low → efficient-medium → balanced-low → balanced-medium → strong-medium → strong-high → frontier-medium → frontier-high`
-
-Do not jump from an efficient route straight to frontier/high unless consequence
-cost or direct evidence clearly warrants it.
-
-Record every model or effort escalation in telemetry.
+Record the failed criterion, diagnosis, old route, new route, and reason in
+telemetry. A model upgrade must use `capability_failure`; an effort-only upgrade
+must use `effort_failure`; an input failure must not be encoded as either.
 
 ## Session-local adaptation
 
-Use repeated evidence from similar lots to adjust later routing:
+Use repeated evidence from genuinely similar operations to adjust later routing:
 
-- if similar `efficient` lots repeatedly escalate, start later equivalents higher;
-- if `balanced` lots consistently pass cheaply with deterministic checks, consider
-  starting later equivalents lower.
+- if equivalent low-cost lots repeatedly need the same escalation, start later
+  equivalents one step higher and cite those attempts;
+- if a higher route consistently passes with ample deterministic margin, consider
+  a lower start for later equivalents.
 
-Require multiple genuinely similar observations before adapting. One failure is
-not enough.
+One failure is not enough to redefine a category route.
 
 ## Orchestrator route
 
 The orchestrator should remain capable enough to plan, route, integrate, and
-diagnose failures. It should not perform substantial executor work simply because
+diagnose failures. It should not perform substantial executor work merely because
 its own model is stronger.
 
 Treat orchestrator compute as scarce too.
