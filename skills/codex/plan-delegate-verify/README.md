@@ -62,6 +62,13 @@ ou un sujet de sécurité ne suffisent pas à monter de niveau. Une difficulté
 d'exécution concrète ou une conséquence critique peut en revanche justifier
 immédiatement un modèle plus puissant.
 
+Le classement selon une grille explicite reste au niveau économique. L'analyse
+contradictoire — remettre en cause des regroupements, déduire des prérequis ou
+distinguer des contrats — dispose d'une catégorie `analytical_review`, dont le
+point de départ est `balanced/medium`, ajustable selon la difficulté réelle.
+Une couverture exhaustive ne suffit pas à valider ces jugements : les preuves
+structurelles et sémantiques sont suivies séparément.
+
 Avant chaque lancement, une décision compacte consigne l'opération, les critères
 de réussite, la route initiale résolue, le modèle et l'effort retenus, ainsi que
 la justification du niveau. Ce choix opérationnel ne déclenche pas à lui seul
@@ -72,6 +79,12 @@ lancement, puis son résultat, sous le même identifiant de tentative. Son rappo
 agrégé permet de détecter le sous-routage, le sur-routage ou un abandon progressif
 de la délégation sans imprimer un journal verbeux. Les tokens et crédits ne sont
 consignés que si la plateforme les expose réellement.
+
+Les nouvelles décisions exigent un cycle, un statut matériel et un plan de
+vérification explicites. Les reprises conservent l'identifiant de mission et
+référencent la tentative précédente ; le script en déduit le compteur de reprise
+et les transitions. Les anciens journaux restent lisibles, mais les taux dont
+les informations de filiation manquent sont déclarés indisponibles.
 
 ## Garanties
 

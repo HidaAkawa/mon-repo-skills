@@ -31,6 +31,8 @@ class TelemetryRoutingTests(unittest.TestCase):
             "--file", str(self.telemetry),
             "--lot", lot,
             "--role", "executor",
+            "--cycle", "1", "--material", "yes",
+            "--verification-plan", "deterministic",
             "--operation", operation,
             "--criterion", "all requested records are accounted for",
             "--model", "runtime-model",
@@ -56,6 +58,7 @@ class TelemetryRoutingTests(unittest.TestCase):
             "record", "--file", str(self.telemetry),
             "--attempt-id", inventory, "--result", "PASS",
             "--verification", "deterministic",
+            "--structural-result", "PASS", "--evidence", "checks.json",
         )
 
         grouping = self.decide(
@@ -70,6 +73,8 @@ class TelemetryRoutingTests(unittest.TestCase):
             "record", "--file", str(self.telemetry),
             "--attempt-id", grouping, "--result", "PASS",
             "--verification", "both",
+            "--structural-result", "PASS", "--semantic-result", "PASS",
+            "--evidence", "checks.json",
         )
 
         report = self.run_cli(
@@ -234,6 +239,182 @@ class TelemetryRoutingTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("must be corrected", result.stderr)
+
+    def simple_decision(self, lot, *extra):
+        return self.decide(
+            lot=lot, operation="synthesis_classification", capability="efficient",
+            effort="low", baseline_capability="efficient", baseline_effort="low",
+            extra=extra,
+        )
+
+    def outcome(self, attempt, result, structural="PASS", semantic=None):
+        flags = ("--semantic-result", semantic) if semantic else ()
+        return self.run_cli(
+            "record", "--file", str(self.telemetry), "--attempt-id", attempt,
+            "--result", result, "--verification", "both" if semantic else "deterministic",
+            "--structural-result", structural, "--evidence", "criterion-verdicts.json",
+            *flags,
+        )
+
+    def report(self):
+        return json.loads(self.run_cli("report", "--file", str(self.telemetry), "--json").stdout)
+
+    def test_session_pattern_preserves_missions_and_semantic_failures(self):
+        # Three audits: structural PASS, semantic FAIL, then same-route repairs.
+        for lot in ("content", "app", "ava"):
+            first = self.simple_decision(lot, "--verification-plan", "both")
+            self.outcome(first, "FAIL", semantic="FAIL")
+            retry = self.simple_decision(
+                lot, "--cycle", "2", "--role", "rework", "--verification-plan", "both",
+                "--previous-attempt", first, "--escalation-reason", "instruction_miss",
+            )
+            self.outcome(retry, "PASS", semantic="PASS")
+        integration = self.decide(
+            lot="integration", operation="implementation", capability="balanced",
+            effort="medium", baseline_capability="balanced", baseline_effort="medium",
+            extra=("--cycle", "3"),
+        )
+        self.outcome(integration, "PASS")
+        report = self.report()
+        self.assertEqual((report["events"], report["attempted_lots"], report["completed_lots"]), (7, 4, 4))
+        self.assertEqual(report["first_pass"]["rate_pct"], 25.0)
+        self.assertEqual(report["first_pass"]["by_dimension"]["structural"]["rate_pct"], 100.0)
+        self.assertEqual(report["first_pass"]["by_dimension"]["semantic"]["rate_pct"], 0.0)
+        self.assertEqual(report["retry"]["turns"], 3)
+        self.assertEqual(report["retry"]["rate_pct"], 75.0)
+        self.assertEqual(report["escalation"]["lots"], 0)
+        self.assertEqual(report["delegation"]["continuity_pct"], 100.0)
+
+    def test_failed_missions_remain_in_rate_denominator(self):
+        self.outcome(self.simple_decision("failed"), "FAIL", structural="FAIL")
+        self.outcome(self.simple_decision("passed"), "PASS")
+        report = self.report()
+        self.assertEqual(report["completed_lots"], 1)
+        self.assertEqual(report["first_pass"]["total"], 2)
+        self.assertEqual(report["first_pass"]["rate_pct"], 50.0)
+
+    def test_retry_link_rejects_renamed_lot_pending_and_duplicate(self):
+        first = self.simple_decision("stable")
+        for lot, extra in (
+            ("stable", ()),
+            ("renamed", ("--previous-attempt", first, "--escalation-reason", "instruction_miss")),
+            ("stable", ("--previous-attempt", first, "--escalation-reason", "instruction_miss")),
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.simple_decision(lot, *extra)
+        self.outcome(first, "FAIL", structural="FAIL")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.outcome(first, "PASS")
+        retry = self.simple_decision("stable", "--previous-attempt", first,
+                                     "--escalation-reason", "instruction_miss")
+        bad = self.run_cli("record", "--file", str(self.telemetry), "--attempt-id", retry,
+                           "--retry", "0", check=False)
+        self.assertNotEqual(bad.returncode, 0)
+
+    def test_pass_cannot_hide_semantic_failure_or_missing_review(self):
+        attempt = self.simple_decision("audit", "--verification-plan", "both")
+        for semantic in (None, "FAIL", "BLOCKED"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.outcome(attempt, "PASS", semantic=semantic)
+        self.outcome(attempt, "PASS", semantic="PASS")
+
+    def test_analytical_review_is_balanced_and_requires_semantics(self):
+        kwargs = dict(lot="review", operation="analytical_review", capability="balanced",
+                      effort="medium", baseline_capability="balanced", baseline_effort="medium")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.decide(**kwargs)
+        attempt = self.decide(**kwargs, extra=("--verification-plan", "both"))
+        self.outcome(attempt, "PASS", semantic="PASS")
+        self.assertEqual(self.report()["routing_decisions"]["upward_exceptions"], 0)
+
+    def test_legacy_log_flags_unreliable_metrics_without_rewriting(self):
+        records = []
+        for index, lot in enumerate(("audit", "audit-revision")):
+            records.extend([
+                dict(phase="decision", attempt_id=str(index), lot=lot, cycle=index + 1,
+                     role="executor", model="runtime-model", material="unknown"),
+                dict(phase="outcome", attempt_id=str(index), result="FAIL" if not index else "PASS", retry=0),
+            ])
+        self.telemetry.write_text("\n".join(json.dumps(e) for e in records), encoding="utf-8")
+        original = self.telemetry.read_bytes()
+        report = self.report()
+        for metric, field in (("first_pass", "rate_pct"), ("retry", "rate_pct"),
+                              ("delegation", "continuity_pct")):
+            self.assertIsNone(report[metric][field])
+        self.assertFalse(report["data_quality"]["lineage_known"])
+        self.assertEqual(self.telemetry.read_bytes(), original)
+
+    def test_new_decisions_require_material_cycle_and_plan(self):
+        for flags in (("--material", "unknown"), ("--cycle", "0")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.simple_decision("missing", *flags)
+
+    def test_pending_decision_prevents_final_rate_claim(self):
+        self.simple_decision("pending")
+        report = self.report()
+        self.assertEqual(report["routing_decisions"]["integrity"]["pending_decisions"], 1)
+        self.assertIsNone(report["first_pass"]["rate_pct"])
+
+    def test_effort_escalation_is_derived_and_not_a_new_mission(self):
+        first = self.simple_decision("audit")
+        self.outcome(first, "FAIL", structural="FAIL")
+        retry = self.simple_decision(
+            "audit", "--previous-attempt", first, "--escalation-reason", "effort_failure",
+            "--effort", "medium", "--route-basis", "difficulty",
+            "--difficulty-evidence", "complete inputs but two required comparisons were left unfinished",
+        )
+        self.outcome(retry, "PASS")
+        report = self.report()
+        self.assertEqual(report["attempted_lots"], 1)
+        self.assertEqual(report["escalation"]["lots"], 1)
+        self.assertEqual(report["escalation"]["matrix"], {"runtime-model/low -> runtime-model/medium": 1})
+
+    def test_input_repair_retains_an_already_elevated_route(self):
+        route = ("--effort", "medium", "--route-basis", "difficulty",
+                 "--difficulty-evidence", "two conflicting authoritative classifications")
+        first = self.simple_decision("audit", *route)
+        self.outcome(first, "FAIL", structural="FAIL")
+        retry = self.simple_decision("audit", *route, "--previous-attempt", first,
+                                     "--escalation-reason", "input_failure")
+        self.outcome(retry, "PASS")
+        self.assertEqual(self.report()["escalation"]["lots"], 0)
+
+    def test_orchestrator_execution_is_not_a_child_turn(self):
+        self.outcome(self.simple_decision("child"), "PASS")
+        self.run_cli("record", "--file", str(self.telemetry), "--role", "orchestrator",
+                     "--cycle", "2", "--material", "yes", "--result", "PASS")
+        report = self.report()
+        self.assertEqual(report["events"], 1)
+        self.assertEqual(sum(report["by_model"].values()), 1)
+        self.assertEqual(report["routing_decisions"]["coverage_pct"], 100.0)
+        self.assertEqual(report["delegation"]["orchestrator_material_events"], 1)
+        self.assertEqual(report["delegation"]["continuity_pct"], 50.0)
+
+    def test_latest_failed_or_pending_attempt_invalidates_completion(self):
+        first = self.simple_decision("audit")
+        self.outcome(first, "PASS")
+        retry = self.simple_decision("audit", "--previous-attempt", first,
+                                     "--escalation-reason", "other")
+        self.assertEqual(self.report()["completed_lots"], 0)
+        self.outcome(retry, "FAIL", structural="FAIL")
+        self.assertEqual(self.report()["completed_lots"], 0)
+
+    def test_verified_outcome_requires_evidence_and_decision_requires_plan(self):
+        attempt = self.simple_decision("audit")
+        result = self.run_cli("record", "--file", str(self.telemetry), "--attempt-id", attempt,
+                              "--result", "FAIL", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--evidence", result.stderr)
+        result = self.run_cli(
+            "decide", "--file", str(self.telemetry), "--lot", "other", "--role", "executor",
+            "--cycle", "1", "--material", "yes", "--operation", "extraction_mechanical",
+            "--criterion", "exact inventory", "--model", "runtime-model",
+            "--capability", "efficient", "--effort", "low",
+            "--baseline-capability", "efficient", "--baseline-effort", "low",
+            "--routing-reason", "mechanical", check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--verification-plan", result.stderr)
 
 
 if __name__ == "__main__":

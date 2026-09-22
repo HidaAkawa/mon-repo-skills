@@ -28,14 +28,24 @@ Every planner, executor, verifier, rework, and replacement turn has two compact
 records sharing an attempt id:
 
 1. `decide` immediately before the collaboration tool call;
-2. `record` immediately after the child returns or is cancelled.
+2. `record` after checking the returned artifact, or after cancellation.
+
+New decisions use schema version 2. `--cycle`, `--material yes|no` and
+`--verification-plan deterministic|semantic|both` must be explicit. A lot is a
+stable mission identifier across cycles; an attempt identifies one child turn.
+Feedback while an agent is running does not create a new turn. A follow-up that
+starts another execution after return does, even when reusing the same agent.
+Serialize writes through the orchestrator; this helper is not a concurrent log
+writer. Record parent material execution using the standalone `orchestrator`
+role with its cycle and material status; it is not a child turn.
 
 This ordering makes the route a real decision rather than an after-the-fact
 explanation. `decide` prints the generated attempt id:
 
 ```bash
 python scripts/telemetry.py decide --file <path> \
-  --cycle 1 --lot L1 --role executor \
+  --cycle 1 --lot L1 --role executor --material yes \
+  --verification-plan deterministic \
   --operation synthesis_classification \
   --criterion "every issue id is accounted for" \
   --criterion "each group cites its rule" \
@@ -49,7 +59,8 @@ After the child returns:
 
 ```bash
 python scripts/telemetry.py record --file <path> \
-  --attempt-id <attempt-id> --result PASS --verification deterministic
+  --attempt-id <attempt-id> --result PASS --verification deterministic \
+  --structural-result PASS --evidence /scratch/L1-checks.json
 ```
 
 Keep each decision compact: 1–4 short observable criteria and one short routing
@@ -64,7 +75,7 @@ side effects still govern whether the delegated action itself requires approval.
 Each pre-launch decision records:
 
 - operation: `extraction_mechanical | synthesis_classification |
-  implementation | complex_diagnosis | critical_action`;
+  analytical_review | implementation | complex_diagnosis | critical_action`;
 - success criteria;
 - exact model, capability class, and effort;
 - resolved baseline capability and effort after mapping to available models;
@@ -87,6 +98,16 @@ The script rejects:
 - `critical_action` without critical-consequence evidence;
 - an upward route attributed to `input_failure`;
 - an outcome without one unique earlier decision.
+- an omitted cycle, material status or verification plan on a new decision;
+- a retry without a link to the latest completed attempt of the same lot and
+  role family (executor/rework/replacement share one family);
+- a PASS missing planned verification dimensions, a contradictory FAIL/BLOCKED
+  dimension, or a verified outcome lacking an evidence pointer.
+
+`--structural-result` and `--semantic-result` keep coverage and acceptance
+separate. Use `--verification both` and both results when both were checked.
+The evidence file holds criterion-level verdicts and artifact/source references.
+The helper validates declarations, not the truth of the evidence or file contents.
 
 This is structural enforcement. The orchestrator and verifier must still assess
 whether stated evidence is concrete rather than a domain label in disguise.
@@ -106,9 +127,20 @@ Preferred reasons:
 - `tool_failure` — repair or replace the tool path;
 - `other` — use only with a precise explanation.
 
-Use `--initial-model`, `--initial-effort`, `--escalation-from`,
-`--escalation-to`, and `--escalation-reason` on the new `decide` record. Do not
-encode a missing or contradictory input as an effort or capability failure.
+Keep `--lot L1`, use `--previous-attempt <prior-id>` and
+`--escalation-reason instruction_miss` (or the actual diagnosis) on the new
+`decide` record. Retry index, initial route and upward transition are derived
+from the prior decision. Never rename a retry to `L1-revision`. New missions
+(for example integration after audits) receive new lot IDs and are not escalations.
+Do not encode missing or contradictory input as effort or capability failure.
+Input, tool, instruction and context repairs retain the prior model and effort;
+effort failure increases effort at the same model/capability, and capability
+failure moves to a higher-capability model. Check supported runtime steps yourself.
+
+For example, a same-route retry of the decision above uses the same route flags,
+`--cycle 2 --lot L1 --role rework --material yes`, the verification plan and
+criteria, plus `--previous-attempt <prior-id> --escalation-reason instruction_miss`.
+Record its outcome normally; no manually supplied retry count is needed.
 
 ## Platform usage
 
@@ -140,10 +172,26 @@ The report exposes:
 - pre-launch decision coverage and ordering integrity;
 - upward exceptions and undocumented upgrades;
 - first-pass success by initial model/capability;
+- separate first-pass structural and semantic results where recorded;
 - retry and escalation rates plus escalation matrix;
 - material delegation continuity by cycle;
 - orchestrator direct-execution events when explicitly recorded;
 - exact platform token/credit totals when available.
+
+First-pass, retry and escalation rates use all attempted execution missions,
+including failures, rather than only missions that eventually passed. A mission
+is currently complete only if its latest execution outcome passes. Attempts are
+ordered by decisions, not asynchronous return order. Pending decisions are
+reported separately; model/effort counts describe returned turns.
+
+Legacy logs remain readable. Missing v2 lineage makes first-pass/retry/escalation
+rates unavailable (`null`); unknown material status or missing cycle makes
+continuity unavailable. Invalid or pending pairs also prevent definitive rates.
+Counts still describe the IDs actually recorded, not reconstructed missions.
+Reconcile against the ledger in a separate, explicitly labelled audit when
+possible; never rewrite old decisions or infer links from lot-name suffixes.
+Empty or partial data is not evidence of efficient routing. Usage totals include
+only exposed values and may be partial; no runtime price or savings is inferred.
 
 ## Routing diagnostics
 
@@ -151,6 +199,9 @@ Interpret telemetry; do not merely print numbers.
 
 Flag possible under-routing when a recurring initial route repeatedly fails or
 requires the same evidence-backed escalation.
+First check input quality, missed instructions, operation classification and
+semantic failure evidence. A low acceptance rate alone cannot distinguish these
+causes from insufficient effort or capability. Compare genuinely similar lots.
 
 Flag possible over-routing when:
 

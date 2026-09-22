@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import tempfile
 import uuid
 from collections import Counter, defaultdict
@@ -24,6 +23,7 @@ MATERIAL = ("yes", "no", "unknown")
 OPERATIONS = (
     "extraction_mechanical",
     "synthesis_classification",
+    "analytical_review",
     "implementation",
     "complex_diagnosis",
     "critical_action",
@@ -45,6 +45,7 @@ EFFORT_RANK = {name: rank for rank, name in enumerate(EFFORTS)}
 INITIAL_ROUTES = {
     "extraction_mechanical": ("efficient", "low"),
     "synthesis_classification": ("efficient", "low"),
+    "analytical_review": ("balanced", "medium"),
     "implementation": ("balanced", "medium"),
     "complex_diagnosis": ("strong", "medium"),
     "critical_action": ("frontier", "high"),
@@ -135,7 +136,7 @@ def materialize_turns(
         merged = {**decision, **event}
         merged["decision_timestamp"] = decision.get("timestamp")
         merged["outcome_timestamp"] = event.get("timestamp")
-        turns.append((index, merged))
+        turns.append((decision_index, merged))
         outcome_ids.add(attempt_id)
 
     pending_decisions = sorted(set(decisions) - outcome_ids)
@@ -187,14 +188,15 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
     orchestrator_material = 0
 
     for e in turns:
-        by_model[e.get("model") or "unknown"] += 1
-        by_capability[e.get("capability") or "unknown"] += 1
-        by_effort[e.get("effort") or "unknown"] += 1
-        by_role[e.get("role") or "unknown"] += 1
-        by_result[e.get("result") or "UNKNOWN"] += 1
-        by_operation[e.get("operation") or e.get("category") or "unknown"] += 1
-        by_route_basis[e.get("route_basis") or "unknown"] += 1
-        by_consequence[e.get("consequence") or "unknown"] += 1
+        if e.get("role") != "orchestrator":
+            by_model[e.get("model") or "unknown"] += 1
+            by_capability[e.get("capability") or "unknown"] += 1
+            by_effort[e.get("effort") or "unknown"] += 1
+            by_role[e.get("role") or "unknown"] += 1
+            by_result[e.get("result") or "UNKNOWN"] += 1
+            by_operation[e.get("operation") or e.get("category") or "unknown"] += 1
+            by_route_basis[e.get("route_basis") or "unknown"] += 1
+            by_consequence[e.get("consequence") or "unknown"] += 1
 
         operation = e.get("operation")
         if operation in INITIAL_ROUTES:
@@ -264,16 +266,29 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
     escalated_lots = 0
     first_pass_by_model = defaultdict(lambda: [0, 0])
     first_pass_by_cap = defaultdict(lambda: [0, 0])
+    attempted_lots = 0
+    first_pass_dimensions = {key: [0, 0] for key in ("structural", "semantic")}
+    returned_ids = {e.get("attempt_id") for e in turns}
+    pending_lots = {e.get("lot") for e in events
+                    if e.get("phase") == "decision"
+                    and e.get("role") in {"executor", "rework", "replacement"}
+                    and e.get("attempt_id") not in returned_ids}
 
     for lot, es in lot_events.items():
         execs = [e for e in es if e.get("role") in {"executor", "rework", "replacement"}]
         if not execs:
             continue
+        attempted_lots += 1
         final_results = [e.get("result") for e in execs]
-        if any(r == "PASS" for r in final_results):
+        if final_results[-1] == "PASS" and lot not in pending_lots:
             completed_lots += 1
 
         first = execs[0]
+        for dimension, counts in first_pass_dimensions.items():
+            verdict = first.get(f"{dimension}_result")
+            if verdict in {"PASS", "FAIL", "BLOCKED"}:
+                counts[1] += 1
+                counts[0] += verdict == "PASS"
         passed_first = first.get("result") == "PASS"
         if passed_first:
             first_pass_pass += 1
@@ -299,10 +314,24 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
 
     premium = by_capability["strong"] + by_capability["frontier"]
 
+    child_turns = [e for e in turns if e.get("role") != "orchestrator"]
+    lineage_known = all(e.get("schema_version") == 2 for e in child_turns)
+    material_unknown = sum(e.get("material") not in {"yes", "no"}
+                           or e.get("cycle") is None for e in turns)
+    integrity_ok = not any(integrity[k] for k in (
+        "orphan_outcomes", "duplicate_decisions", "duplicate_outcomes",
+        "outcomes_before_decisions", "pending_decisions"))
+    rates_reliable = lineage_known and integrity_ok
     report = {
-        "events": len(turns),
+        "events": len(child_turns),
         "telemetry_records": len(events),
         "completed_lots": completed_lots,
+        "attempted_lots": attempted_lots,
+        "data_quality": {
+            "lineage_known": lineage_known,
+            "material_unknown_turns": material_unknown,
+            "rates_reliable": rates_reliable,
+        },
         "by_model": dict(by_model),
         "by_capability": dict(by_capability),
         "by_effort": dict(by_effort),
@@ -312,7 +341,7 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
         "by_route_basis": dict(by_route_basis),
         "by_consequence": dict(by_consequence),
         "routing_decisions": {
-            "coverage_pct": pct(integrity["matched_outcomes"], len(turns)),
+            "coverage_pct": pct(integrity["matched_outcomes"], len(child_turns)),
             "baseline_adjustments": baseline_adjustments,
             "undocumented_baseline_adjustments": undocumented_baseline_adjustments,
             "upward_exceptions": upward_exceptions,
@@ -322,18 +351,20 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
         },
         "first_pass": {
             "passed": first_pass_pass,
-            "total": completed_lots,
-            "rate_pct": pct(first_pass_pass, completed_lots),
-            "by_model": success_map(first_pass_by_model),
-            "by_capability": success_map(first_pass_by_cap),
+            "total": attempted_lots,
+            "rate_pct": pct(first_pass_pass, attempted_lots) if rates_reliable else None,
+            "by_model": success_map(first_pass_by_model) if rates_reliable else {},
+            "by_capability": success_map(first_pass_by_cap) if rates_reliable else {},
+            "by_dimension": success_map(first_pass_dimensions) if rates_reliable else {},
         },
         "retry": {
             "lots": retried_lots,
-            "rate_pct": pct(retried_lots, completed_lots),
+            "rate_pct": pct(retried_lots, attempted_lots) if rates_reliable else None,
+            "turns": sum((e.get("retry") or 0) > 0 for e in child_turns),
         },
         "escalation": {
             "lots": escalated_lots,
-            "rate_pct": pct(escalated_lots, completed_lots),
+            "rate_pct": pct(escalated_lots, attempted_lots) if rates_reliable else None,
             "matrix": dict(escalation_matrix),
         },
         "delegation": {
@@ -341,10 +372,10 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
             "cycles_with_delegated_material": len(cycles_with_delegated_material),
             "continuity_pct": pct(
                 len(cycles_with_delegated_material), len(cycles_with_material)
-            ),
+            ) if not material_unknown and integrity_ok else None,
             "orchestrator_material_events": orchestrator_material,
         },
-        "premium_capability_share_pct": pct(premium, len(turns)),
+        "premium_capability_share_pct": pct(premium, len(child_turns)),
         "platform_usage": {
             **dict(token_totals),
             "credits": round(credit_total, 4) if credits_seen else None,
@@ -362,6 +393,13 @@ def diagnostics(r: dict[str, Any]) -> list[str]:
     dc = r["delegation"]["continuity_pct"]
     routing = r["routing_decisions"]
     integrity = routing["integrity"]
+    quality = r["data_quality"]
+    if not r["events"]:
+        out.append("No returned child turns; routing effectiveness cannot yet be assessed.")
+    if not quality["rates_reliable"]:
+        out.append("First-pass/retry/escalation rates unavailable: legacy lineage or incomplete/invalid records; counts describe recorded IDs only. Reconcile against the ledger without rewriting raw events.")
+    if quality["material_unknown_turns"]:
+        out.append("Delegation continuity unavailable: material classification or cycle is missing.")
 
     coverage = routing["coverage_pct"]
     if r["events"] and coverage is not None and coverage < 100:
@@ -394,9 +432,9 @@ def diagnostics(r: dict[str, Any]) -> list[str]:
         )
 
     if fp is not None and fp < 65:
-        out.append("Possible under-routing: overall first-pass success is below 65%.")
+        out.append("Low first-pass acceptance: inspect failed criteria, input quality and comparable operations before diagnosing under-routing.")
     if er is not None and er > 25:
-        out.append("Possible under-routing: more than 25% of completed lots escalated.")
+        out.append("Possible under-routing: more than 25% of attempted lots escalated; inspect diagnoses before adjusting routes.")
     if dc is not None and dc < 90:
         out.append("Possible orchestration collapse: delegation continuity is below 90%.")
     if r["delegation"]["orchestrator_material_events"] > 0:
@@ -405,7 +443,7 @@ def diagnostics(r: dict[str, Any]) -> list[str]:
     for cap, stats in r["first_pass"]["by_capability"].items():
         if stats["total"] >= 3 and stats["rate_pct"] is not None and stats["rate_pct"] < 60:
             out.append(
-                f"Possible under-routing for capability '{cap}': "
+                f"Review inputs, instructions and route for capability '{cap}': "
                 f"first-pass success {stats['rate_pct']}% across {stats['total']} lots."
             )
 
@@ -415,6 +453,9 @@ def diagnostics(r: dict[str, Any]) -> list[str]:
 
 
 def print_report(r: dict[str, Any]) -> None:
+    def rate(value):
+        return "unavailable" if value is None else f"{value}%"
+
     print("ROUTING AUDIT")
     print("=" * 60)
     print(
@@ -458,9 +499,13 @@ def print_report(r: dict[str, Any]) -> None:
     fp = r["first_pass"]
     print("Routing quality")
     print("-" * 15)
-    print(f"First-pass success: {fp['passed']}/{fp['total']} ({fp['rate_pct']}%)")
-    print(f"Retry rate: {r['retry']['rate_pct']}%")
-    print(f"Escalation rate: {r['escalation']['rate_pct']}%")
+    if not r["data_quality"]["rates_reliable"]:
+        print("Counts below describe recorded lot IDs only; mission lineage/rates are not verified.")
+    print(f"First-pass success: {fp['passed']}/{fp['total']} ({rate(fp['rate_pct'])})")
+    for dimension, stats in fp["by_dimension"].items():
+        print(f"First-pass {dimension}: {stats['passed']}/{stats['total']} ({rate(stats['rate_pct'])})")
+    print(f"Retry rate: {rate(r['retry']['rate_pct'])}")
+    print(f"Escalation rate: {rate(r['escalation']['rate_pct'])}")
     print(f"Premium capability share: {r['premium_capability_share_pct']}%")
     print()
 
@@ -472,7 +517,7 @@ def print_report(r: dict[str, Any]) -> None:
     print("-" * 10)
     print(
         f"Continuity: {d['cycles_with_delegated_material']}/"
-        f"{d['cycles_with_material']} cycles ({d['continuity_pct']}%)"
+        f"{d['cycles_with_material']} cycles ({rate(d['continuity_pct'])})"
     )
     print(f"Orchestrator material events: {d['orchestrator_material_events']}")
     print()
@@ -551,10 +596,50 @@ def cmd_decide(args):
             "A route above the resolved baseline requires difficulty or "
             "critical-consequence evidence."
         )
-    if upward and args.escalation_reason == "input_failure":
+    if upward and args.escalation_reason == "input_failure" and not args.previous_attempt:
         raise SystemExit("An input failure must be corrected, not routed upward.")
 
+    if args.material not in {"yes", "no"} or args.cycle is None or args.cycle < 1:
+        raise SystemExit("New decisions require --material yes|no and a positive --cycle.")
+    if not args.verification_plan:
+        raise SystemExit("New decisions require --verification-plan.")
+    if args.operation == "analytical_review" and args.verification_plan == "deterministic":
+        raise SystemExit("Analytical review requires semantic verification in its plan.")
+    if any((args.initial_model, args.initial_effort, args.escalation_from, args.escalation_to)):
+        raise SystemExit("Initial route and escalation endpoints are derived from --previous-attempt; omit manual values.")
+    execution_roles = {"executor", "rework", "replacement"}
+    family = execution_roles if args.role in execution_roles else {args.role}
+    predecessors = [e for e in records if e.get("phase") == "decision"
+                    and e.get("lot") == args.lot and e.get("role") in family]
+    previous = predecessors[-1] if predecessors else None
+    if previous:
+        if args.previous_attempt != previous["attempt_id"]:
+            raise SystemExit("Reuse the lot and link its latest attempt with --previous-attempt.")
+        outcomes = [e for e in records if e.get("phase") == "outcome"
+                    and e.get("attempt_id") == args.previous_attempt]
+        if len(outcomes) != 1:
+            raise SystemExit("The previous attempt needs one outcome before rework.")
+        if not args.escalation_reason:
+            raise SystemExit("A retry requires --escalation-reason as its diagnosis.")
+        model_changed = args.model != previous.get("model")
+        effort_changed = args.effort != previous.get("effort")
+        cap_changed = args.capability != previous.get("capability")
+        if args.escalation_reason in {"input_failure", "instruction_miss", "context_failure", "tool_failure"} and (model_changed or effort_changed or cap_changed):
+            raise SystemExit("This diagnosis requires the same model, capability and effort as the previous attempt.")
+        if args.escalation_reason == "effort_failure" and (
+            model_changed or cap_changed or not is_higher(args.effort, previous.get("effort"), EFFORT_RANK)
+        ):
+            raise SystemExit("effort_failure requires the same model and capability with higher effort.")
+        if args.escalation_reason == "capability_failure" and (
+            not model_changed or not is_higher(args.capability, previous.get("capability"), CAPABILITY_RANK)
+        ):
+            raise SystemExit("capability_failure requires a higher capability model.")
+    elif args.previous_attempt or args.role in {"rework", "replacement"} or args.escalation_reason:
+        raise SystemExit("A retry must link a prior attempt of the same lot and role family.")
+
     event = {
+        "schema_version": 2,
+        "verification_plan": args.verification_plan,
         "timestamp": now(),
         "phase": "decision",
         "attempt_id": attempt_id,
@@ -581,7 +666,15 @@ def cmd_decide(args):
         "escalation_from": args.escalation_from,
         "escalation_to": args.escalation_to,
         "escalation_reason": args.escalation_reason,
+        "previous_attempt": args.previous_attempt,
+        "retry": previous.get("retry", 0) + 1 if previous else 0,
     }
+    if previous:
+        event["initial_model"] = previous.get("initial_model", previous["model"])
+        event["initial_effort"] = previous.get("initial_effort", previous["effort"])
+        if is_higher(args.capability, previous.get("capability"), CAPABILITY_RANK) or is_higher(args.effort, previous.get("effort"), EFFORT_RANK):
+            event["escalation_from"] = f"{previous['model']}/{previous['effort']}"
+            event["escalation_to"] = f"{args.model}/{args.effort}"
     event = {k: v for k, v in event.items() if v is not None}
     append_event(path, event)
     print(attempt_id)
@@ -607,13 +700,38 @@ def cmd_record(args):
         ):
             raise SystemExit(f"Outcome already recorded for attempt {args.attempt_id}.")
 
+        decision = decisions[0]
+        if decision.get("schema_version") == 2:
+            if args.retry is not None and args.retry != decision["retry"]:
+                raise SystemExit("Retry is derived from the decision; do not override it.")
+            if any((args.escalation_from, args.escalation_to, args.escalation_reason)):
+                raise SystemExit("Record retry/escalation metadata on the pre-launch decision only.")
+            required = {"deterministic": (args.structural_result,),
+                        "semantic": (args.semantic_result,),
+                        "both": (args.structural_result, args.semantic_result)}
+            plan = decision["verification_plan"]
+            if args.result == "PASS" and args.verification not in {plan, "both"}:
+                raise SystemExit("PASS cannot omit a planned verification dimension.")
+            if args.result == "PASS" and (
+                args.verification not in required or
+                any(v != "PASS" for v in required[args.verification]) or
+                "FAIL" in (args.structural_result, args.semantic_result) or
+                "BLOCKED" in (args.structural_result, args.semantic_result)
+            ):
+                raise SystemExit("PASS requires passing results for every declared verification dimension.")
+            if args.result in {"PASS", "FAIL", "BLOCKED"} and not (args.evidence or "").strip():
+                raise SystemExit("A verified outcome requires --evidence pointing to criterion-level checks.")
+
         event = {
             "timestamp": now(),
             "phase": "outcome",
             "attempt_id": args.attempt_id,
             "result": args.result,
             "verification": args.verification,
-            "retry": args.retry,
+            "retry": decision.get("retry", args.retry),
+            "structural_result": args.structural_result,
+            "semantic_result": args.semantic_result,
+            "evidence": args.evidence,
             "escalation_from": args.escalation_from,
             "escalation_to": args.escalation_to,
             "escalation_reason": args.escalation_reason,
@@ -715,6 +833,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--escalation-from")
     s.add_argument("--escalation-to")
     s.add_argument("--escalation-reason", choices=ESCALATION_REASONS)
+    s.add_argument("--previous-attempt", help="Latest prior attempt of the same stable lot and role family.")
+    s.add_argument("--verification-plan", choices=("deterministic", "semantic", "both"))
     s.set_defaults(func=cmd_decide)
 
     s = sub.add_parser("record", help="Append one telemetry event.")
@@ -738,7 +858,10 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--result", default="UNKNOWN", choices=RESULTS)
     s.add_argument("--verification",
                    choices=("none", "deterministic", "semantic", "both"))
-    s.add_argument("--retry", type=int, default=0)
+    s.add_argument("--retry", type=int)
+    s.add_argument("--structural-result", choices=("PASS", "FAIL", "BLOCKED"))
+    s.add_argument("--semantic-result", choices=("PASS", "FAIL", "BLOCKED"))
+    s.add_argument("--evidence", help="Path/reference to criterion verdicts and reproducible evidence.")
     s.add_argument("--escalation-from")
     s.add_argument("--escalation-to")
     s.add_argument("--escalation-reason")

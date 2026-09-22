@@ -71,6 +71,7 @@ convenience.
 |---|---|---|
 | `extraction_mechanical` | Listing, filtering, counting, field extraction, deterministic comparison, test/lint/build execution, schema checks | Efficient / low |
 | `synthesis_classification` | Bounded summarization, deduplication, grouping, labeling, or ranking against an explicit rubric | Efficient / low |
+| `analytical_review` | Challenge a proposed plan against sources, derive justified dependencies/gates, distinguish contracts, reconcile requirements across artifacts | Balanced / medium |
 | `implementation` | Ordinary code or artifact changes with testable acceptance criteria | Balanced / medium |
 | `complex_diagnosis` | Non-local causality, conflicting evidence, subtle architecture or security reasoning whose difficulty is demonstrated | Strong / medium |
 | `critical_action` | Production, destructive, irreversible, privileged, secret-bearing, or similarly high-consequence action | Strongest suitable / high |
@@ -89,6 +90,20 @@ only when it will directly drive an imminent high-consequence action without an
 adequate later safety gate; state that dependency explicitly.
 
 ## Mandatory decision before launch
+
+Before choosing a category, inspect representative inputs and the judgment the
+done criteria demand. Applying supplied labels is bounded classification;
+deciding whether the labels, dependencies or closure conditions are valid is
+analytical review even if the deliverable is only Markdown or JSON. State the
+concrete judgment in the routing reason. Use complex diagnosis only for the
+additional demonstrated difficulty in that category, not as a synonym for review.
+
+For mixed work, separate cheap extraction from judgment when their outputs can
+be verified independently; otherwise route the whole lot for its hardest
+required judgment. Do not fragment every issue into an agent turn or PR.
+When suitability is uncertain, calibrate on a representative bounded lot before
+launching a large wave of equivalent analyses. Include a semantic check in that
+calibration; coverage alone cannot establish route suitability.
 
 Before every child-agent call, including planner, verifier, rework, and
 replacement calls, record one compact decision:
@@ -119,6 +134,7 @@ Use these as routing tests, not as model-name prescriptions:
 |---|---|---|
 | Inventory issue fields in a security repository | `extraction_mechanical`, efficient/low | Read-only structured extraction; “security” describes the repository, not the operation |
 | Group those issues using an explicit taxonomy | `synthesis_classification`, efficient/low | Bounded documentary judgment; escalate only if concrete conflicting semantics appear |
+| Challenge existing issue groups and derive execution gates from issue bodies | `analytical_review`, balanced/medium | Requires judging dependency necessity and preserving contract alternatives, not applying a supplied taxonomy |
 | Inventory a very large issue set | Partitioned `extraction_mechanical`, efficient/low | Volume changes decomposition, not reasoning capability |
 | Implement an ordinary multi-file feature with tests | `implementation`, balanced/medium | Material construction and integration with deterministic checks |
 | Diagnose an intermittent distributed race from conflicting traces | `complex_diagnosis`, strong/medium | Non-local causality is concrete difficulty |
@@ -183,6 +199,12 @@ Use repeated evidence from genuinely similar operations to adjust later routing:
   a lower start for later equivalents.
 
 One failure is not enough to redefine a category route.
+Repeated semantic failures are a re-planning signal, not proof that the model is
+too weak. Compare failed criteria, prompt clarity, primary inputs and actual
+judgment demanded; correct a misclassified operation before treating a change
+as an effort or capability failure. Record any such reclassification explicitly
+with `other` and its concrete explanation. Never infer economic savings from
+turn counts alone: parent verification and rework also consume resources.
 
 ## Orchestrator route
 

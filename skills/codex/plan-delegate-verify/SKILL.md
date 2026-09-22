@@ -52,6 +52,7 @@ create a useful next execution horizon.
 For every material lot define:
 
 - mission;
+- stable lot id retained across retries (each child turn has a new attempt id);
 - exact inputs and relevant predecessor outputs;
 - write scope;
 - 2–4 observable done criteria;
@@ -96,6 +97,7 @@ Use these initial routes, resolved against the runtime capability ladder:
 |---|---|
 | Extraction and mechanical checks | efficient / low |
 | Bounded synthesis and classification | efficient / low |
+| Analytical review: challenge assumptions, derive gates or reconcile contracts | balanced / medium |
 | Implementation | balanced / medium |
 | Complex diagnosis with demonstrated difficulty | strong / medium |
 | Critical action with high real-world consequence | strongest suitable / high |
@@ -116,8 +118,11 @@ Domain complexity is context, not execution difficulty. Document volume, an
 unfamiliar codebase, infrastructure terminology, or a security-related subject
 does not alone justify a higher model or effort. Partition large inputs before
 upgrading. A read-only issue inventory and grouping task in a security repository
-starts as extraction plus bounded synthesis, not complex diagnosis or critical
-action.
+starts as extraction plus bounded synthesis when applying an explicit rubric.
+Read-only work that challenges existing groups, derives dependencies or closure
+conditions, or distinguishes competing contracts is analytical review. Inspect
+representative inputs before routing; do not force every documentary task into
+efficient/low or wait for a predictable failure before choosing a suitable route.
 
 An immediate stronger route is allowed when a critical consequence or concrete,
 operation-specific difficulty is already demonstrated. Otherwise start at the
@@ -178,6 +183,10 @@ Treat every executor response as a claim until checked.
 
 Use deterministic evidence first: tests, lint, typecheck, builds, diffs, runtime
 probes, queries, calculations, schema validation, rendered outputs, or equivalent.
+The orchestrator replays decisive checks and inspects primary evidence. Separate
+structural coverage from semantic acceptance: valid IDs and ordering do not
+prove dependency rationale, scope or closure conditions. For analytical work,
+plan both dimensions before launch and check agreement across delivered formats.
 
 Use semantic verification only when deterministic evidence is insufficient.
 Route the verifier from its own operation, difficulty, and consequence; do not
@@ -185,7 +194,8 @@ automatically make it stronger than the executor. Batch compatible verification
 when it remains clear and independently attributable.
 
 For detailed verification policy, read
-`references/verification.md` **only when needed**.
+`references/verification.md` before analytical review, or when deterministic
+checks do not prove all criteria.
 
 Every required criterion must end as `PASS`, `FAIL`, or `BLOCKED` with evidence.
 
@@ -242,6 +252,10 @@ Record the compact decision before every child-agent planner, executor, verifier
 retry, and replacement, then pair its outcome through `scripts/telemetry.py`
 when writable temporary storage is available. Keep telemetry outside the user's
 repository unless explicitly requested.
+Record outcomes after verification, not merely when the child reports success.
+Keep the same lot id across cycles and link retries with `--previous-attempt`;
+explicitly record cycle and material status. Feedback sent while a turn is still
+running is not another turn; a follow-up that starts execution after return is.
 
 Telemetry must track routing behavior without inflating the model context. Store
 short criteria and reasons, not prompts, transcripts, or chain-of-thought.

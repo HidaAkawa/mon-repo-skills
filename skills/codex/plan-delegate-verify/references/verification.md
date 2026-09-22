@@ -28,6 +28,32 @@ Examples:
 
 ## Semantic verification
 
+For analytical review, define structural and semantic criteria separately before
+launch. Replay decisive structural checks yourself and inspect the source
+passages that support the consequential judgments. Verification is orchestrator
+work; it does not require a dedicated child for every lot.
+
+For plans, grouped issues and dependency graphs:
+
+- exact inventory, uniqueness, valid references and acyclic ordering prove
+  structure only;
+- each asserted hard dependency must cite the source ID/passage and explain
+  what cannot proceed without the predecessor; distinguish a prerequisite from
+  a related topic, coordination preference or partial gate;
+- closure conditions must preserve source alternatives, scope and the distinction
+  between deciding a policy and implementing it; do not invent stronger closure
+  requirements;
+- compare prose, structured data, ordering and any executable/copied prompt for
+  the same decisions. Regenerate and recheck after the final correction.
+
+Check every decision that controls execution or acceptance. If other semantic
+checks are sampled, state their coverage and limits; never label unchecked
+criteria PASS. A structural PASS plus a semantic FAIL is an overall FAIL.
+Record criterion verdicts, source pointers and the artifact version checked in
+an evidence file; telemetry stores a short pointer rather than the full review.
+Review following corrective guidance is useful verification but is not an
+independent blind review. Do not claim it validates inaccessible live systems.
+
 Use semantic review when correctness involves architecture, nuanced requirements,
 subtle cross-component attack reasoning, regressions, complex analysis, or other
 properties that deterministic checks do not fully establish.
