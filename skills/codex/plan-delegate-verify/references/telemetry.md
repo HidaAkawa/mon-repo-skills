@@ -30,7 +30,8 @@ records sharing an attempt id:
 1. `decide` immediately before the collaboration tool call;
 2. `record` after checking the returned artifact, or after cancellation.
 
-New decisions use schema version 2. `--cycle`, `--material yes|no` and
+New decisions use schema version 3. Schema 2 and older logs remain readable.
+`--cycle`, `--material yes|no` and
 `--verification-plan deterministic|semantic|both` must be explicit. A lot is a
 stable mission identifier across cycles; an attempt identifies one child turn.
 Feedback while an agent is running does not create a new turn. A follow-up that
@@ -109,6 +110,14 @@ separate. Use `--verification both` and both results when both were checked.
 The evidence file holds criterion-level verdicts and artifact/source references.
 The helper validates declarations, not the truth of the evidence or file contents.
 
+For a successful verifier mission that issues an artifact verdict, add
+`--reviewed-result PASS|FAIL|BLOCKED` to `record`. The ordinary `--result` is the
+quality of the review mission against its own criteria. A sound review can have
+`--result PASS --reviewed-result FAIL`. A factually flawed review is
+`--result FAIL` and supplies no accepted artifact verdict. The option is rejected
+for non-verifiers, unsuccessful reviews and schema 2 records. Omit it when the
+mission does not produce a binary verdict; old missing values remain unknown.
+
 This is structural enforcement. The orchestrator and verifier must still assess
 whether stated evidence is concrete rather than a domain label in disguise.
 
@@ -141,6 +150,42 @@ For example, a same-route retry of the decision above uses the same route flags,
 `--cycle 2 --lot L1 --role rework --material yes`, the verification plan and
 criteria, plus `--previous-attempt <prior-id> --escalation-reason instruction_miss`.
 Record its outcome normally; no manually supplied retry count is needed.
+For a correction to a verifier's review, keep `--role verifier`, the same lot,
+and `--previous-attempt` pointing to its latest completed verifier attempt.
+
+## Prepared action executed by the orchestrator
+
+This optional path applies only to an exact action already authorized for its
+target and effects, with current preconditions checked and an external duplicate
+control. It does not create general deployment or publication authority.
+
+Before execution, record the action and evidence pointers:
+
+```bash
+python scripts/telemetry.py direct-start --file <path> --action-id A1 --cycle 2 \
+  --target <exact-target> --artifact-version <hash-or-version> \
+  --effect <exact-effect> --authorization-evidence <user-grant-reference> \
+  --precondition-evidence <preflight-reference> \
+  --duplicate-control <external-control-reference> --idempotency-key <key>
+```
+
+Use the key with the actual external action. After inspecting the external
+result, record `direct-finish --file <path> --action-id A1 --status confirmed
+--receipt <external-id> --result-evidence <state-check-reference>`. For a failed
+or ambiguous response, use `--status failed|ambiguous` and the evidence pointer;
+an ambiguous outcome calls for read-only reconciliation before any new attempt.
+Record that check with `direct-reconcile --file <path> --action-id A1
+--status confirmed|no_effect|uncertain --read-only-evidence <query-reference>`;
+confirmed also requires `--receipt`. A new `direct-start` for the same target,
+version and effect is permitted only when the latest prior action has a
+`no_effect` reconciliation and the new start supplies `--reconciled-action A1`
+and a fresh idempotency key. An uncertain or confirmed action remains blocked.
+The script refuses duplicate action ids, keys, and target/version/effect tuples
+without such reconciliation within one log. It is an audit guard, not a
+cross-process lock or a substitute for external idempotency. A completed direct
+action counts once as an
+orchestrator material event and in the material-cycle denominator, not as a child
+turn or a delegated mission. A pending direct action remains visibly pending.
 
 ## Platform usage
 
@@ -178,15 +223,36 @@ The report exposes:
 - orchestrator direct-execution events when explicitly recorded;
 - exact platform token/credit totals when available.
 
-First-pass, retry and escalation rates use all attempted execution missions,
-including failures, rather than only missions that eventually passed. A mission
-is currently complete only if its latest execution outcome passes. Attempts are
-ordered by decisions, not asynchronous return order. Pending decisions are
-reported separately; model/effort counts describe returned turns.
+First-pass, retry and escalation rates use all attempted material mission
+families: execution (`executor/rework/replacement`) and review (`verifier`),
+including failures. A shared lot id does not merge those two families. A mission
+is currently complete only if its latest outcome passes and no newer attempt is
+pending. The first-pass numerator counts mission `PASS` on the first attempt;
+the denominator is attempted mission families. Retry and escalation numerators
+count families with a later attempt or upward route, respectively, over that same
+denominator. First-pass by model/capability uses the first attempt of each
+family; structural and semantic rates use only first attempts with an explicit
+verdict for that dimension. They are coverage of recorded dimensions, not a
+claim about unchecked ones. Attempts are ordered by decisions, not asynchronous
+return order. Model/effort counts and premium share describe returned child
+turns, including planners and verifiers. Routing coverage divides paired child
+outcomes by returned child turns; direct actions are excluded.
 
-Legacy logs remain readable. Missing v2 lineage makes first-pass/retry/escalation
-rates unavailable (`null`); unknown material status or missing cycle makes
-continuity unavailable. Invalid or pending pairs also prevent definitive rates.
+Delegation continuity divides material cycles containing a returned delegated
+execution or verifier turn by material cycles with any returned material turn.
+An orchestrator direct action contributes to the denominator only. Unknown
+material status or cycle makes continuity unavailable. The report separately
+counts direct-action cycles and material cycles with no recorded delegation or
+bounded direct action; the latter can signal orchestration collapse.
+Artifact-review counts
+use returned verifier turns: known `reviewed_result` values count only on a
+successful review; absent or inadmissible values are unknown. They are not
+inferred from `result` or old prose, and no binary verdict is required.
+
+Legacy logs remain readable. Missing v2/v3 lineage, an unknown first mission
+result, or invalid/pending pairs makes first-pass/retry/escalation rates
+unavailable (`null`); unknown material status or missing cycle makes continuity
+unavailable. An unknown artifact verdict affects only its separate count.
 Counts still describe the IDs actually recorded, not reconstructed missions.
 Reconcile against the ledger in a separate, explicitly labelled audit when
 possible; never rewrite old decisions or infer links from lot-name suffixes.

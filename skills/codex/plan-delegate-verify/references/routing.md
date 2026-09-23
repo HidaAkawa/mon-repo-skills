@@ -101,6 +101,10 @@ additional demonstrated difficulty in that category, not as a synonym for review
 For mixed work, separate cheap extraction from judgment when their outputs can
 be verified independently; otherwise route the whole lot for its hardest
 required judgment. Do not fragment every issue into an agent turn or PR.
+Before dispatching implementation, trace the difficult interactions among its
+inputs, components and downstream uses; include representative combined cases
+in the acceptance criteria. If sources or criteria are missing or contradictory,
+repair them rather than treating that uncertainty as a reason to upgrade.
 When suitability is uncertain, calibrate on a representative bounded lot before
 launching a large wave of equivalent analyses. Include a semantic check in that
 calibration; coverage alone cannot establish route suitability.
@@ -152,6 +156,10 @@ Examples: wrong requirement, stale source, missing field, contradictory rubric,
 or unavailable dependency.
 
 Action: correct the input or source of truth, then reroute. Do not upgrade.
+After any failed attempt, check sources and acceptance criteria before assigning
+effort or capability failure. Record the observed failed criterion and the
+specific cause; a shared diagnosis label such as `instruction_miss` does not by
+itself mean two attempts had the same failure mode.
 
 ### Narrow instruction miss
 

@@ -37,7 +37,9 @@ The orchestrator owns planning, routing, dependency management, integration,
 verification strategy, escalation, telemetry, and final accountability.
 Material execution remains delegated except for trivial glue, deterministic
 checks, tiny mechanical corrections, or work that cannot technically be
-delegated.
+delegated. A prepared external action may also be executed directly under the
+bounded conditions in `references/verification.md`; delegation and telemetry do
+not grant authority.
 
 Do not absorb remaining work merely because only a few tasks remain.
 
@@ -62,6 +64,10 @@ For every material lot define:
 - concrete execution difficulty, or `none`;
 - routing decision;
 - verification route.
+
+Before dispatch, inspect representative inputs, trace consequential interactions,
+and make acceptance criteria cover their combined behavior. Keep related changes
+in a coherent lot instead of creating turns for every small check.
 
 Prevent concurrent agents from modifying overlapping resources unless explicitly
 safe.
@@ -105,7 +111,7 @@ Use these initial routes, resolved against the runtime capability ladder:
 These are starting routes, not model-name mappings. Choose the cheapest actual
 model in the resolved capability class and only supported effort levels.
 
-Judge three axes separately:
+Judge three axes separately, and check information quality before changing route:
 
 1. **Operation** — transformation, synthesis, implementation, diagnosis, or
    consequential action actually assigned to the child.
@@ -113,6 +119,9 @@ Judge three axes separately:
    evidence, or other difficulty present in the assigned operation.
 3. **Action consequence** — damage caused if the delegated action or directly
    relied-upon output is wrong.
+
+Missing, stale, or conflicting sources and unclear acceptance criteria are input
+problems to repair before treating a failure as insufficient model capability.
 
 Domain complexity is context, not execution difficulty. Document volume, an
 unfamiliar codebase, infrastructure terminology, or a security-related subject
@@ -198,11 +207,18 @@ For detailed verification policy, read
 checks do not prove all criteria.
 
 Every required criterion must end as `PASS`, `FAIL`, or `BLOCKED` with evidence.
+For a review mission, judge the review's factual accuracy separately from its
+verdict on the artifact. A correct review can pass while rejecting the artifact.
+Tie every consequential review to the version examined and recheck affected
+parts after a change; use `references/verification.md` for the compact evidence
+record and user-facing handoff.
 
 ## Failure handling
 
 Diagnose before escalating, using observed evidence:
 
+- first check source quality, missing context, interactions and acceptance
+  criteria; record what changed if the lot needs re-planning;
 - input/specification failure → correct the missing, stale, contradictory, or
   ambiguous input; do not upgrade;
 - narrow instruction miss → retry same model and effort with failure evidence;
@@ -217,8 +233,9 @@ Do not diagnose capability insufficiency merely because the subject is complex
 or security-related. Record the failed criterion and the evidence that separates
 an input problem, insufficient effort, and insufficient capability.
 
-Allow at most two targeted rework attempts for the same diagnosed failure mode
+Allow at most two targeted rework attempts for the same concrete failure mode
 before re-planning the lot or decomposition.
+The same broad diagnosis label alone does not establish the same failure mode.
 
 Material failure is also a re-planning trigger when it changes assumptions,
 dependencies, architecture, or downstream validity.
@@ -239,6 +256,8 @@ Maintain a compact orchestration ledger containing:
 - verified milestones;
 - current lots and dependencies;
 - material discoveries / changed assumptions;
+- when re-planning: the failed criterion, evidence, input or criteria correction,
+  changed lot/dependency, and next verification;
 - relevant artifacts and verification evidence;
 - compact pre-launch routing decisions plus retry / escalation history;
 - remaining objective.
@@ -256,6 +275,9 @@ Record outcomes after verification, not merely when the child reports success.
 Keep the same lot id across cycles and link retries with `--previous-attempt`;
 explicitly record cycle and material status. Feedback sent while a turn is still
 running is not another turn; a follow-up that starts execution after return is.
+Keep a corrected review in the verifier role and link its prior attempt. Record a
+reviewed artifact verdict only when the review mission passed and produced one;
+leave missing historical verdicts unknown.
 
 Telemetry must track routing behavior without inflating the model context. Store
 short criteria and reasons, not prompts, transcripts, or chain-of-thought.
@@ -287,8 +309,11 @@ Terminate only as:
   or user decision prevents further progress;
 - `CANCELLED`: the user explicitly stops or redirects the objective.
 
-At termination, produce the actual outcome first, then a concise Routing Audit
-from telemetry. If exact token/credit data was unavailable, say so explicitly.
+At termination, explain the current result and any blocker in ordinary language.
+If the user must act, give one clear next action with where to act, what to enter
+or select, and how to recognize success; otherwise say no action is required.
+Keep technical evidence in a separate concise Routing Audit from telemetry.
+Do not estimate token/credit savings without actual usage data.
 
 The persistent operating invariant is:
 

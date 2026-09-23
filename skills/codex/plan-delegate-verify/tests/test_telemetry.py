@@ -416,6 +416,147 @@ class TelemetryRoutingTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("--verification-plan", result.stderr)
 
+    def test_verifier_only_cycle_counts_as_delegated_material(self):
+        attempt = self.decide(
+            lot="review-only", operation="analytical_review", capability="balanced",
+            effort="medium", baseline_capability="balanced", baseline_effort="medium",
+            extra=("--role", "verifier", "--verification-plan", "both"),
+        )
+        self.run_cli("record", "--file", str(self.telemetry), "--attempt-id", attempt,
+                     "--result", "PASS", "--verification", "both",
+                     "--structural-result", "PASS", "--semantic-result", "PASS",
+                     "--reviewed-result", "FAIL", "--evidence", "review.json")
+        report = self.report()
+        self.assertEqual(report["attempted_lots"], 1)
+        self.assertEqual(report["completed_lots"], 1)
+        self.assertEqual(report["first_pass"]["rate_pct"], 100.0)
+        self.assertEqual(report["delegation"]["continuity_pct"], 100.0)
+        self.assertEqual(report["artifact_reviews"]["by_verdict"]["FAIL"], 1)
+
+    def test_execution_and_review_with_same_lot_remain_two_missions(self):
+        execution = self.simple_decision("shared-lot")
+        self.outcome(execution, "PASS")
+        review = self.decide(
+            lot="shared-lot", operation="analytical_review", capability="balanced",
+            effort="medium", baseline_capability="balanced", baseline_effort="medium",
+            extra=("--role", "verifier", "--verification-plan", "both"),
+        )
+        self.outcome(review, "PASS", semantic="PASS")
+        report = self.report()
+        self.assertEqual(report["attempted_lots"], 2)
+        self.assertEqual(report["completed_lots"], 2)
+
+    def test_review_repair_keeps_verifier_family_and_previous_attempt(self):
+        first = self.decide(
+            lot="review", operation="analytical_review", capability="balanced",
+            effort="medium", baseline_capability="balanced", baseline_effort="medium",
+            extra=("--role", "verifier", "--verification-plan", "both"),
+        )
+        self.run_cli("record", "--file", str(self.telemetry), "--attempt-id", first,
+                     "--result", "FAIL", "--verification", "both",
+                     "--structural-result", "PASS", "--semantic-result", "FAIL",
+                     "--evidence", "factual-error.json")
+        second = self.decide(
+            lot="review", operation="analytical_review", capability="balanced",
+            effort="medium", baseline_capability="balanced", baseline_effort="medium",
+            extra=("--role", "verifier", "--verification-plan", "both",
+                   "--previous-attempt", first, "--escalation-reason", "instruction_miss"),
+        )
+        self.run_cli("record", "--file", str(self.telemetry), "--attempt-id", second,
+                     "--result", "PASS", "--verification", "both",
+                     "--structural-result", "PASS", "--semantic-result", "PASS",
+                     "--evidence", "corrected-review.json")
+        decisions = [json.loads(line) for line in self.telemetry.read_text(encoding="utf-8").splitlines()
+                     if json.loads(line).get("phase") == "decision"]
+        self.assertEqual(decisions[1]["previous_attempt"], first)
+        self.assertEqual(decisions[1]["role"], "verifier")
+        self.assertEqual(decisions[1]["retry"], 1)
+        self.assertEqual(self.report()["retry"]["rate_pct"], 100.0)
+        self.assertEqual(self.report()["artifact_reviews"]["unknown_verdicts"], 2)
+
+    def test_reviewed_verdict_rejected_outside_successful_verifier(self):
+        executor = self.simple_decision("build")
+        denied = self.run_cli("record", "--file", str(self.telemetry),
+                              "--attempt-id", executor, "--result", "PASS",
+                              "--verification", "deterministic", "--structural-result", "PASS",
+                              "--reviewed-result", "FAIL", "--evidence", "checks.json", check=False)
+        self.assertNotEqual(denied.returncode, 0)
+        review = self.decide(
+            lot="review", operation="analytical_review", capability="balanced",
+            effort="medium", baseline_capability="balanced", baseline_effort="medium",
+            extra=("--role", "verifier", "--verification-plan", "both"),
+        )
+        denied = self.run_cli("record", "--file", str(self.telemetry),
+                              "--attempt-id", review, "--result", "FAIL",
+                              "--verification", "both", "--structural-result", "PASS",
+                              "--semantic-result", "FAIL", "--reviewed-result", "FAIL",
+                              "--evidence", "wrong-review.json", check=False)
+        self.assertNotEqual(denied.returncode, 0)
+
+    def test_legacy_verifier_without_artifact_verdict_is_unknown_and_immutable(self):
+        records = [
+            dict(schema_version=2, phase="decision", attempt_id="old", lot="review",
+                 role="verifier", cycle=1, material="yes", model="old-model"),
+            dict(phase="outcome", attempt_id="old", result="PASS", retry=0),
+        ]
+        self.telemetry.write_text("\n".join(json.dumps(e) for e in records) + "\n", encoding="utf-8")
+        original = self.telemetry.read_bytes()
+        report = self.report()
+        self.assertEqual(report["attempted_lots"], 1)
+        self.assertEqual(report["delegation"]["continuity_pct"], 100.0)
+        self.assertEqual(report["artifact_reviews"]["unknown_verdicts"], 1)
+        self.assertEqual(self.telemetry.read_bytes(), original)
+
+    def test_prepared_direct_action_is_counted_once_and_duplicate_refused(self):
+        flags = ("direct-start", "--file", str(self.telemetry), "--action-id", "ship-1",
+                 "--cycle", "2", "--target", "staging/app", "--artifact-version", "sha256:abc",
+                 "--effect", "activate-release", "--authorization-evidence", "user-request:42",
+                 "--precondition-evidence", "preflight.json", "--duplicate-control", "api-idempotency-key",
+                 "--idempotency-key", "ship-1")
+        self.run_cli(*flags)
+        duplicate = self.run_cli(*flags, check=False)
+        self.assertNotEqual(duplicate.returncode, 0)
+        self.assertIn("already exists", duplicate.stderr)
+        self.run_cli("direct-finish", "--file", str(self.telemetry), "--action-id", "ship-1",
+                     "--status", "confirmed", "--receipt", "receipt-123",
+                     "--result-evidence", "external-state.json")
+        events = [json.loads(line) for line in self.telemetry.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(events[0]["authorization_evidence"], "user-request:42")
+        self.assertEqual(events[0]["artifact_version"], "sha256:abc")
+        self.assertEqual(events[1]["receipt"], "receipt-123")
+        report = self.report()
+        self.assertEqual(report["events"], 0)
+        self.assertEqual(report["delegation"]["orchestrator_material_events"], 1)
+        self.assertEqual(report["delegation"]["cycles_with_material"], 1)
+        self.assertEqual(report["delegation"]["cycles_with_delegated_material"], 0)
+        self.assertEqual(report["delegation"]["cycles_with_direct_material"], 1)
+        self.assertEqual(report["direct_actions"]["confirmed"], 1)
+        self.assertEqual(report["routing_decisions"]["coverage_pct"], None)
+        self.assertFalse(any("orchestration collapse" in d for d in report["diagnostics"]))
+
+    def test_ambiguous_direct_action_cannot_be_retried_from_telemetry(self):
+        base = ("--file", str(self.telemetry), "--cycle", "1", "--target", "staging/app",
+                "--artifact-version", "sha256:abc", "--effect", "activate-release",
+                "--authorization-evidence", "user-request:42",
+                "--precondition-evidence", "preflight.json",
+                "--duplicate-control", "api-idempotency-key", "--idempotency-key", "ship-1")
+        self.run_cli("direct-start", "--action-id", "ship-1", *base)
+        self.run_cli("direct-finish", "--file", str(self.telemetry), "--action-id", "ship-1",
+                     "--status", "ambiguous", "--result-evidence", "timeout.json")
+        second = tuple("ship-2" if item == "ship-1" else item for item in base)
+        denied = self.run_cli("direct-start", "--action-id", "ship-2", *second, check=False)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn("reconcile external state", denied.stderr)
+        self.assertEqual(self.report()["direct_actions"]["ambiguous"], 1)
+        self.run_cli("direct-reconcile", "--file", str(self.telemetry),
+                     "--action-id", "ship-1", "--status", "no_effect",
+                     "--read-only-evidence", "external-query.json")
+        self.run_cli("direct-start", "--action-id", "ship-2", *second,
+                     "--reconciled-action", "ship-1")
+        self.assertEqual(self.report()["direct_actions"]["reconciled_no_effect"], 1)
+        self.assertEqual(self.report()["direct_actions"]["pending"], 1)
+        self.assertEqual(self.report()["delegation"]["orchestrator_material_events"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

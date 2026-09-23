@@ -17,7 +17,10 @@ from pathlib import Path
 from typing import Any
 
 ROLES = ("planner", "executor", "verifier", "rework", "replacement")
+EXECUTION_ROLES = {"executor", "rework", "replacement"}
+MATERIAL_MISSION_ROLES = EXECUTION_ROLES | {"verifier"}
 RESULTS = ("PASS", "FAIL", "BLOCKED", "CANCELLED", "UNKNOWN")
+REVIEWED_RESULTS = ("PASS", "FAIL", "BLOCKED")
 CAPABILITIES = ("efficient", "balanced", "strong", "frontier", "unknown")
 MATERIAL = ("yes", "no", "unknown")
 OPERATIONS = (
@@ -117,6 +120,8 @@ def materialize_turns(
         phase = event.get("phase")
         if phase == "decision":
             continue
+        if phase == "reconciliation":
+            continue
         if phase != "outcome":
             turns.append((index, event))
             continue
@@ -182,10 +187,15 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
     credit_total = 0.0
     credits_seen = False
 
-    lot_events: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    lot_events: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     cycles_with_material = set()
     cycles_with_delegated_material = set()
+    cycles_with_direct_material = set()
     orchestrator_material = 0
+    direct_action_status = Counter()
+    review_verdicts = Counter()
+    reconciliations = {e.get("action_id"): e for e in events
+                       if e.get("phase") == "reconciliation"}
 
     for e in turns:
         if e.get("role") != "orchestrator":
@@ -233,8 +243,20 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
         ):
             low_cost_premium_without_evidence += 1
 
-        if e.get("lot"):
-            lot_events[str(e["lot"])].append(e)
+        role = e.get("role")
+        if e.get("lot") and role in MATERIAL_MISSION_ROLES:
+            family = "review" if role == "verifier" else "execution"
+            lot_events[(str(e["lot"]), family)].append(e)
+        if role == "verifier":
+            verdict = e.get("reviewed_result")
+            # Old logs have no artifact verdict; a failed review cannot supply one.
+            admissible = (e.get("schema_version") == 3 and e.get("result") == "PASS"
+                          and verdict in REVIEWED_RESULTS)
+            review_verdicts[verdict if admissible else "UNKNOWN"] += 1
+        if role == "orchestrator" and e.get("action_id"):
+            reconciled = reconciliations.get(e["action_id"])
+            status = ("reconciled_" + reconciled["status"]) if reconciled else e.get("action_status")
+            direct_action_status[status or "pending"] += 1
 
         src, dst = e.get("escalation_from"), e.get("escalation_to")
         if src and dst:
@@ -254,11 +276,19 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
         cycle = e.get("cycle")
         if material == "yes" and cycle is not None:
             cycles_with_material.add(str(cycle))
-            if e.get("role") in {"executor", "rework", "replacement"}:
+            if e.get("role") in MATERIAL_MISSION_ROLES:
                 cycles_with_delegated_material.add(str(cycle))
+            if e.get("role") == "orchestrator" and e.get("action_id"):
+                cycles_with_direct_material.add(str(cycle))
 
         if e.get("role") == "orchestrator" and material == "yes":
             orchestrator_material += 1
+
+    returned_ids = {e.get("attempt_id") for e in turns}
+    direct_action_status["pending"] += sum(
+        e.get("phase") == "decision" and bool(e.get("action_id"))
+        and e.get("attempt_id") not in returned_ids for e in events
+    )
 
     completed_lots = 0
     first_pass_pass = 0
@@ -268,19 +298,15 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
     first_pass_by_cap = defaultdict(lambda: [0, 0])
     attempted_lots = 0
     first_pass_dimensions = {key: [0, 0] for key in ("structural", "semantic")}
-    returned_ids = {e.get("attempt_id") for e in turns}
-    pending_lots = {e.get("lot") for e in events
+    pending_lots = {(e.get("lot"), "review" if e.get("role") == "verifier" else "execution") for e in events
                     if e.get("phase") == "decision"
-                    and e.get("role") in {"executor", "rework", "replacement"}
+                    and e.get("role") in MATERIAL_MISSION_ROLES
                     and e.get("attempt_id") not in returned_ids}
 
-    for lot, es in lot_events.items():
-        execs = [e for e in es if e.get("role") in {"executor", "rework", "replacement"}]
-        if not execs:
-            continue
+    for lot_key, execs in lot_events.items():
         attempted_lots += 1
         final_results = [e.get("result") for e in execs]
-        if final_results[-1] == "PASS" and lot not in pending_lots:
+        if final_results[-1] == "PASS" and lot_key not in pending_lots:
             completed_lots += 1
 
         first = execs[0]
@@ -315,13 +341,17 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
     premium = by_capability["strong"] + by_capability["frontier"]
 
     child_turns = [e for e in turns if e.get("role") != "orchestrator"]
-    lineage_known = all(e.get("schema_version") == 2 for e in child_turns)
+    lineage_known = all(e.get("schema_version") in {2, 3} for e in child_turns)
+    unknown_first_results = sum(
+        es[0].get("result") not in RESULTS[:-1] for es in lot_events.values()
+    )
     material_unknown = sum(e.get("material") not in {"yes", "no"}
                            or e.get("cycle") is None for e in turns)
     integrity_ok = not any(integrity[k] for k in (
         "orphan_outcomes", "duplicate_decisions", "duplicate_outcomes",
         "outcomes_before_decisions", "pending_decisions"))
-    rates_reliable = lineage_known and integrity_ok
+    rates_reliable = lineage_known and integrity_ok and not unknown_first_results
+    paired_child_turns = sum(e.get("phase") == "outcome" for e in child_turns)
     report = {
         "events": len(child_turns),
         "telemetry_records": len(events),
@@ -330,6 +360,7 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
         "data_quality": {
             "lineage_known": lineage_known,
             "material_unknown_turns": material_unknown,
+            "unknown_first_results": unknown_first_results,
             "rates_reliable": rates_reliable,
         },
         "by_model": dict(by_model),
@@ -341,7 +372,7 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
         "by_route_basis": dict(by_route_basis),
         "by_consequence": dict(by_consequence),
         "routing_decisions": {
-            "coverage_pct": pct(integrity["matched_outcomes"], len(child_turns)),
+            "coverage_pct": pct(paired_child_turns, len(child_turns)),
             "baseline_adjustments": baseline_adjustments,
             "undocumented_baseline_adjustments": undocumented_baseline_adjustments,
             "upward_exceptions": upward_exceptions,
@@ -370,11 +401,20 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
         "delegation": {
             "cycles_with_material": len(cycles_with_material),
             "cycles_with_delegated_material": len(cycles_with_delegated_material),
+            "cycles_with_direct_material": len(cycles_with_direct_material),
+            "unexplained_nondelegated_cycles": len(cycles_with_material - cycles_with_delegated_material - cycles_with_direct_material),
             "continuity_pct": pct(
                 len(cycles_with_delegated_material), len(cycles_with_material)
             ) if not material_unknown and integrity_ok else None,
             "orchestrator_material_events": orchestrator_material,
         },
+        "artifact_reviews": {
+            "verifier_turns": sum(review_verdicts.values()),
+            "known_verdicts": sum(review_verdicts[k] for k in REVIEWED_RESULTS),
+            "unknown_verdicts": review_verdicts["UNKNOWN"],
+            "by_verdict": {k: review_verdicts[k] for k in REVIEWED_RESULTS},
+        },
+        "direct_actions": dict(direct_action_status),
         "premium_capability_share_pct": pct(premium, len(child_turns)),
         "platform_usage": {
             **dict(token_totals),
@@ -435,10 +475,12 @@ def diagnostics(r: dict[str, Any]) -> list[str]:
         out.append("Low first-pass acceptance: inspect failed criteria, input quality and comparable operations before diagnosing under-routing.")
     if er is not None and er > 25:
         out.append("Possible under-routing: more than 25% of attempted lots escalated; inspect diagnoses before adjusting routes.")
-    if dc is not None and dc < 90:
+    if dc is not None and dc < 90 and r["delegation"]["unexplained_nondelegated_cycles"]:
         out.append("Possible orchestration collapse: delegation continuity is below 90%.")
     if r["delegation"]["orchestrator_material_events"] > 0:
-        out.append("Review orchestrator material-execution events; material work should normally remain delegated.")
+        out.append("Check the authorization, duplicate control and receipt for direct material actions.")
+    if r["direct_actions"].get("ambiguous") or r["direct_actions"].get("reconciled_uncertain"):
+        out.append("Ambiguous direct action: reconcile the external state read-only before any new attempt.")
 
     for cap, stats in r["first_pass"]["by_capability"].items():
         if stats["total"] >= 3 and stats["rate_pct"] is not None and stats["rate_pct"] < 60:
@@ -521,6 +563,16 @@ def print_report(r: dict[str, Any]) -> None:
     )
     print(f"Orchestrator material events: {d['orchestrator_material_events']}")
     print()
+
+    reviews = r["artifact_reviews"]
+    print("Reviewed artifacts")
+    print("-" * 18)
+    print(f"Known verdicts: {reviews['known_verdicts']}/{reviews['verifier_turns']}; unknown: {reviews['unknown_verdicts']}")
+    for verdict, count in reviews["by_verdict"].items():
+        print(f"{verdict}: {count}")
+    print()
+    if sum(r["direct_actions"].values()):
+        section("Direct actions", r["direct_actions"])
 
     pu = r["platform_usage"]
     print("Platform usage")
@@ -607,8 +659,7 @@ def cmd_decide(args):
         raise SystemExit("Analytical review requires semantic verification in its plan.")
     if any((args.initial_model, args.initial_effort, args.escalation_from, args.escalation_to)):
         raise SystemExit("Initial route and escalation endpoints are derived from --previous-attempt; omit manual values.")
-    execution_roles = {"executor", "rework", "replacement"}
-    family = execution_roles if args.role in execution_roles else {args.role}
+    family = EXECUTION_ROLES if args.role in EXECUTION_ROLES else {args.role}
     predecessors = [e for e in records if e.get("phase") == "decision"
                     and e.get("lot") == args.lot and e.get("role") in family]
     previous = predecessors[-1] if predecessors else None
@@ -638,7 +689,7 @@ def cmd_decide(args):
         raise SystemExit("A retry must link a prior attempt of the same lot and role family.")
 
     event = {
-        "schema_version": 2,
+        "schema_version": 3,
         "verification_plan": args.verification_plan,
         "timestamp": now(),
         "phase": "decision",
@@ -701,7 +752,9 @@ def cmd_record(args):
             raise SystemExit(f"Outcome already recorded for attempt {args.attempt_id}.")
 
         decision = decisions[0]
-        if decision.get("schema_version") == 2:
+        if decision.get("action_id"):
+            raise SystemExit("Use direct-finish for an orchestrator direct action.")
+        if decision.get("schema_version") in {2, 3}:
             if args.retry is not None and args.retry != decision["retry"]:
                 raise SystemExit("Retry is derived from the decision; do not override it.")
             if any((args.escalation_from, args.escalation_to, args.escalation_reason)):
@@ -721,6 +774,13 @@ def cmd_record(args):
                 raise SystemExit("PASS requires passing results for every declared verification dimension.")
             if args.result in {"PASS", "FAIL", "BLOCKED"} and not (args.evidence or "").strip():
                 raise SystemExit("A verified outcome requires --evidence pointing to criterion-level checks.")
+            if args.reviewed_result:
+                if decision.get("schema_version") != 3 or decision.get("role") != "verifier":
+                    raise SystemExit("--reviewed-result requires a schema 3 verifier mission.")
+                if args.result != "PASS":
+                    raise SystemExit("An artifact verdict requires a successful review mission.")
+        elif args.reviewed_result:
+            raise SystemExit("--reviewed-result requires a schema 3 verifier mission.")
 
         event = {
             "timestamp": now(),
@@ -731,6 +791,7 @@ def cmd_record(args):
             "retry": decision.get("retry", args.retry),
             "structural_result": args.structural_result,
             "semantic_result": args.semantic_result,
+            "reviewed_result": args.reviewed_result,
             "evidence": args.evidence,
             "escalation_from": args.escalation_from,
             "escalation_to": args.escalation_to,
@@ -747,6 +808,8 @@ def cmd_record(args):
 
     if not args.role:
         raise SystemExit("Legacy standalone record requires --role.")
+    if args.reviewed_result:
+        raise SystemExit("--reviewed-result requires a paired verifier mission.")
 
     event = {
         "timestamp": now(),
@@ -785,6 +848,99 @@ def cmd_report(args):
         print(json.dumps(r, ensure_ascii=False, indent=2))
     else:
         print_report(r)
+
+
+def cmd_direct_start(args):
+    """Record a bounded authorization check before an exact direct action.
+
+    This log is audit evidence, not a lock or authorization source. The caller
+    must also use a real external duplicate control where the action runs.
+    """
+    path = Path(args.file).expanduser()
+    records = load_events(path)
+    if args.cycle < 1:
+        raise SystemExit("A direct action requires a positive cycle.")
+    if any(e.get("attempt_id") == args.action_id for e in records):
+        raise SystemExit("Action id already exists in this log.")
+    for name in ("action_id", "target", "artifact_version", "effect",
+                 "authorization_evidence", "precondition_evidence",
+                 "duplicate_control", "idempotency_key"):
+        if not getattr(args, name).strip():
+            raise SystemExit(f"A direct action requires --{name.replace('_', '-')}.")
+    prior_actions = []
+    for event in records:
+        if event.get("phase") != "decision" or not event.get("action_id"):
+            continue
+        same_action = event.get("action_id") == args.action_id
+        same_key = event.get("idempotency_key") == args.idempotency_key
+        same_effect = (event.get("target"), event.get("artifact_version"),
+                       event.get("effect")) == (args.target, args.artifact_version, args.effect)
+        if same_action or same_key:
+            raise SystemExit("Possible duplicate direct action: action id or idempotency key already exists.")
+        if same_effect:
+            prior_actions.append(event)
+    if prior_actions:
+        latest = prior_actions[-1]
+        reconciled = [e for e in records if e.get("phase") == "reconciliation"
+                      and e.get("action_id") == latest["action_id"]]
+        if (args.reconciled_action != latest["action_id"] or len(reconciled) != 1
+                or reconciled[0].get("status") != "no_effect"):
+            raise SystemExit("Possible duplicate direct action: reconcile external state read-only before any new attempt.")
+    append_event(path, {
+        "schema_version": 3, "timestamp": now(), "phase": "decision",
+        "attempt_id": args.action_id, "action_id": args.action_id,
+        "cycle": args.cycle, "role": "orchestrator", "material": "yes",
+        "target": args.target, "artifact_version": args.artifact_version,
+        "effect": args.effect, "authorization_evidence": args.authorization_evidence,
+        "precondition_evidence": args.precondition_evidence,
+        "duplicate_control": args.duplicate_control,
+        "idempotency_key": args.idempotency_key,
+        "reconciled_action": args.reconciled_action,
+    })
+    print(args.action_id)
+
+
+def cmd_direct_finish(args):
+    path = Path(args.file).expanduser()
+    records = load_events(path)
+    decisions = [e for e in records if e.get("phase") == "decision"
+                 and e.get("action_id") == args.action_id]
+    if len(decisions) != 1:
+        raise SystemExit("Expected one direct-start record for this action id.")
+    if any(e.get("phase") == "outcome" and e.get("attempt_id") == args.action_id
+           for e in records):
+        raise SystemExit("Direct action already has an outcome; reconcile read-only, do not overwrite it.")
+    if not args.result_evidence.strip():
+        raise SystemExit("Direct action outcome requires --result-evidence.")
+    if args.status == "confirmed" and not (args.receipt or "").strip():
+        raise SystemExit("Confirmed direct action requires an external --receipt.")
+    append_event(path, {
+        "timestamp": now(), "phase": "outcome", "attempt_id": args.action_id,
+        "action_status": args.status,
+        "result": "PASS" if args.status == "confirmed" else ("FAIL" if args.status == "failed" else "UNKNOWN"),
+        "receipt": args.receipt, "result_evidence": args.result_evidence,
+    })
+
+
+def cmd_direct_reconcile(args):
+    path = Path(args.file).expanduser()
+    records = load_events(path)
+    outcomes = [e for e in records if e.get("phase") == "outcome"
+                and e.get("attempt_id") == args.action_id]
+    if len(outcomes) != 1 or outcomes[0].get("action_status") != "ambiguous":
+        raise SystemExit("Read-only reconciliation requires one ambiguous direct action outcome.")
+    if any(e.get("phase") == "reconciliation" and e.get("action_id") == args.action_id
+           for e in records):
+        raise SystemExit("Direct action already reconciled; do not overwrite the result.")
+    if not args.read_only_evidence.strip():
+        raise SystemExit("Reconciliation requires --read-only-evidence.")
+    if args.status == "confirmed" and not (args.receipt or "").strip():
+        raise SystemExit("Confirmed reconciliation requires an external --receipt.")
+    append_event(path, {
+        "timestamp": now(), "phase": "reconciliation", "action_id": args.action_id,
+        "status": args.status, "receipt": args.receipt,
+        "read_only_evidence": args.read_only_evidence,
+    })
 
 
 def parser() -> argparse.ArgumentParser:
@@ -861,6 +1017,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--retry", type=int)
     s.add_argument("--structural-result", choices=("PASS", "FAIL", "BLOCKED"))
     s.add_argument("--semantic-result", choices=("PASS", "FAIL", "BLOCKED"))
+    s.add_argument("--reviewed-result", choices=REVIEWED_RESULTS,
+                   help="Verdict on the reviewed artifact, only for a successful verifier mission.")
     s.add_argument("--evidence", help="Path/reference to criterion verdicts and reproducible evidence.")
     s.add_argument("--escalation-from")
     s.add_argument("--escalation-to")
@@ -877,6 +1035,36 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--file", required=True)
     s.add_argument("--json", action="store_true")
     s.set_defaults(func=cmd_report)
+
+    s = sub.add_parser("direct-start", help="Record checks before one authorized exact action; not a lock.")
+    s.add_argument("--file", required=True)
+    s.add_argument("--action-id", required=True)
+    s.add_argument("--cycle", required=True, type=int)
+    s.add_argument("--target", required=True)
+    s.add_argument("--artifact-version", required=True)
+    s.add_argument("--effect", required=True)
+    s.add_argument("--authorization-evidence", required=True)
+    s.add_argument("--precondition-evidence", required=True)
+    s.add_argument("--duplicate-control", required=True)
+    s.add_argument("--idempotency-key", required=True)
+    s.add_argument("--reconciled-action", help="Prior ambiguous action proven to have no effect.")
+    s.set_defaults(func=cmd_direct_start)
+
+    s = sub.add_parser("direct-finish", help="Record the receipt and observed result of a direct action.")
+    s.add_argument("--file", required=True)
+    s.add_argument("--action-id", required=True)
+    s.add_argument("--status", required=True, choices=("confirmed", "failed", "ambiguous"))
+    s.add_argument("--receipt")
+    s.add_argument("--result-evidence", required=True)
+    s.set_defaults(func=cmd_direct_finish)
+
+    s = sub.add_parser("direct-reconcile", help="Record one read-only check after an ambiguous action.")
+    s.add_argument("--file", required=True)
+    s.add_argument("--action-id", required=True)
+    s.add_argument("--status", required=True, choices=("confirmed", "no_effect", "uncertain"))
+    s.add_argument("--receipt")
+    s.add_argument("--read-only-evidence", required=True)
+    s.set_defaults(func=cmd_direct_reconcile)
 
     return p
 

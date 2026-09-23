@@ -80,6 +80,14 @@ agrégé permet de détecter le sous-routage, le sur-routage ou un abandon progr
 de la délégation sans imprimer un journal verbeux. Les tokens et crédits ne sont
 consignés que si la plateforme les expose réellement.
 
+Les missions `verifier` comptent dans les missions déléguées et la continuité.
+Leur réussite décrit la qualité de la revue ; un verdict distinct, facultatif,
+décrit l'artefact examiné. Les anciens journaux sans ce verdict restent lisibles
+avec une valeur inconnue. Une action externe entièrement préparée et déjà
+autorisée peut exceptionnellement être exécutée par l'orchestrateur sous contrôle
+des préconditions, de la cible, de la version et des doublons ; elle est tracée
+séparément et ne compte pas comme délégation.
+
 Les nouvelles décisions exigent un cycle, un statut matériel et un plan de
 vérification explicites. Les reprises conservent l'identifiant de mission et
 référencent la tentative précédente ; le script en déduit le compteur de reprise
@@ -93,13 +101,17 @@ les informations de filiation manquent sont déclarés indisponibles.
 - Les prompts délégués sont autonomes et bornent précisément les écritures.
 - Les résultats sont vérifiés critère par critère avec `PASS`, `FAIL` ou
   `BLOCKED`.
-- Les reprises sont ciblées, diagnostiquées et limitées à deux par lot.
+- Les reprises sont ciblées et diagnostiquées ; après deux reprises du même mode
+  d'échec concret, le lot est replanifié.
 - Les problèmes d'entrée, d'effort et de capacité sont distingués avant toute
   hausse de modèle ou d'effort.
 - Toute route supérieure à la route initiale cite une difficulté d'exécution
   concrète ou une conséquence critique.
 - Aucun résultat n'est déclaré terminé tant qu'un critère requis reste non
   vérifié ou bloqué sans explication.
+- La restitution commence par le résultat compréhensible et indique une action
+  utilisateur précise seulement si elle est nécessaire ; les preuves techniques
+  restent dans une section distincte.
 
 ## Contenu
 
@@ -112,7 +124,8 @@ plan-delegate-verify/
 ├── references/
 │   ├── routing.md
 │   ├── telemetry.md
-│   └── verification.md
+│   ├── verification.md
+│   └── evaluation.md
 ├── scripts/
 │   └── telemetry.py
 └── tests/
