@@ -1,4 +1,4 @@
-# Planning Reference (Claude Code, v4)
+# Planning Reference (Claude Code, v5)
 
 Read this reference when writing the plan of a new horizon: authorizations,
 exclusivity windows, budget with several critical lots, and authorized
@@ -16,6 +16,7 @@ Authorizations and tools
 - Tools per lot: L4 gh + git ; L5 ssh + systemctl ; L7 user's browser (orchestrator)
 - Wording to avoid in prompts: secret values, "token", "credential", raw keys
 - Lots that need the user at the moment of the act: L13 (promotion), L14 (form)
+- Session constraints: forced model/effort, free subagent slots, PR monitoring (Auto-fix) available or not
 ```
 
 Rules of thumb:
@@ -31,8 +32,11 @@ Rules of thumb:
 - Tell every executor to stop and report `BLOCKED-PERMISSION` with the exact
   refused command. Working around a refusal (another tool, another path, a
   copy of the secret) is a contract breach, not initiative.
-- When a refusal repeats after a rule request, the act belongs to the user or
-  becomes an authorized orchestrator execution with reason `user-gate`.
+- When a refusal repeats after a rule request, the act belongs to the user.
+  Ask them to perform it, or to give an explicit go-ahead in the conversation
+  for the orchestrator to perform it now; only that go-ahead makes it an
+  authorized `user-gate` execution. A refusal is never an authorization, and
+  the orchestrator's own attempt stays subject to the same permission system.
 
 ## Authorized orchestrator execution
 
@@ -42,6 +46,7 @@ wave, and record it with `--exec-class authorized --exec-reason <reason>`:
 
 | Reason | Meaning | Examples |
 |---|---|---|
+| `small` | below the delegation floor: a few tool calls, or shorter than its brief | renaming a key in two files, reading one log, a one-command check |
 | `single-browser` | a browser session only the orchestrator holds | user's Chrome, Access-protected pages, visual acceptance |
 | `user-gate` | the user must authorize the act at the moment it happens | repository variables, publication trigger, production promotion, external forms |
 | `non-delegable-tool` | a tool the Agent tool does not expose to children | session-only connectors |
@@ -52,8 +57,9 @@ with `--exec-class fallback`. The telemetry report counts only fallbacks as
 orchestration collapse. An authorized lot still gets done criteria, a risk
 level, verification, and telemetry like any other lot.
 
-Do not turn a delegable lot into an authorized one because it is late in the
-session or because a child failed twice; that is a fallback.
+The `small` floor is judged when the lot is planned, from the work itself.
+A lot above the floor that the orchestrator takes over because it is late in
+the session, or because a child failed twice, is a fallback, not `small`.
 
 ## Exclusivity windows
 
@@ -77,10 +83,14 @@ a set of repository variables.
 
 ## Budget with several critical lots
 
-The critical cycle budget stays `N + min(2, N) + 2` turns. The top-tier cap is
+The critical cycle budget stays `N + min(2, N) + 2` turns, `N` and `C`
+counting delegated lots only (an orchestrator-executed lot spends no child
+turn). A top-tier turn is
+a `fable` turn at any effort or an `opus` turn at `high` effort or above;
+`opus@low` and `opus@medium` are ordinary routes. The top-tier cap is
 `max(2, C + 1)` where `C` is the number of critical lots in the cycle:
 
-| C | cap on `opus`/`fable` child turns |
+| C | cap on top-tier child turns |
 |---|---|
 | 0 or 1 | 2 |
 | 2 | 3 |
@@ -96,7 +106,7 @@ consequence, or sits on the dependency bottleneck.
 ## Recording turns once
 
 Record `--phase open` when spawning and `--phase close` when the result is
-verified, with the same cycle, lot, role, model, and rework mode. The report
+verified, with the same cycle, lot, role, model, effort, and rework mode. The report
 merges the pair into one turn. Without phases, a spawn recorded as `UNKNOWN`
 and later re-recorded with its result is counted twice by v3 and merged by a
 heuristic in v4; the report then prints a recording warning.

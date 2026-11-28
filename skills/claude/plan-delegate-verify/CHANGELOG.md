@@ -1,5 +1,135 @@
 # Changelog — plan-delegate-verify (Claude Code)
 
+## v5 — 2026-11-28
+
+Source: review of v4 against Claude Code 2.1.330 and the Claude 5 models
+(Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5), checked in the official
+documentation (sub-agents, workflows, tools reference, model configuration,
+pricing) and in Anthropic's guidance on delegation. Applied in priority order.
+
+### P1 — instructions that had become wrong
+
+- **Effort is a routing axis.** The Agent tool takes a per-call `effort`
+  (`low` to `max`, not for forks); v4 said it did not exist. Routes are now
+  `model@effort`, with model defaults (`medium` for `opus` and `haiku`,
+  `high` for `sonnet` and `fable`). The rework ladder gains
+  `effort up` (reasoning-depth failure) before `tier up`. Telemetry adds
+  `--effort`, routes in the report, `effort_up`, and `depth_failure`.
+  Files: `SKILL.md`, `references/routing.md`, `references/telemetry.md`,
+  `references/verification.md`, `scripts/telemetry.py`.
+- **Task tracking.** `TaskCreate`/`TaskUpdate` are off by default on Claude 5
+  models, and the desktop app tracks with `update_plan`; the skill now names
+  the session's task-list tool. File: `SKILL.md`.
+- **Top-tier turns recalibrated.** Opus 5.5 costs twice Sonnet 5.5, Fable 5.2
+  twice Opus, Haiku 5.5 a twentieth of Sonnet. A top-tier turn is now `fable`
+  at any effort or `opus` at `high`+; the cap formula is unchanged. An `opus`
+  turn recorded without effort (v3/v4 files) still counts as top-tier, so old
+  reports do not change. Routing tables carry prices and Anthropic's advice to
+  try the stronger model at lower effort before moving up a tier.
+  Files: `SKILL.md`, `references/routing.md`, `references/planning.md`,
+  `scripts/telemetry.py`.
+- **CI waits.** In the desktop app, polling CI with `gh` after a pull request
+  is open conflicts with the session's rules and with Auto-fix. Contract line 2
+  now has two variants: with PR monitoring, the executor delivers the pushed
+  pull request and the orchestrator follows CI as verification evidence;
+  without it, the bounded in-turn wait of v4 stays.
+  Files: `references/executor-contract.md`, `SKILL.md`.
+
+### P2 — alignment with native mechanisms
+
+- **Delegation floor.** Work of a few tool calls, or shorter than its brief,
+  is done by the orchestrator as authorized `small` and is not counted as
+  collapse. This follows the Agent tool's own guidance and Anthropic's advice
+  to review skill lines that push delegation. Files: `SKILL.md`,
+  `references/planning.md`, `references/telemetry.md`, `scripts/telemetry.py`.
+- **Workflow as a wave engine.** v4 excluded it. It is now allowed for a wave
+  of at least three independent lots from one template (per-agent `model`,
+  `schema` equal to the contract's output). A request to delegate is not an
+  opt-in for `Workflow`: the user must ask for a workflow, have `ultracode`
+  on, or accept it in the plan. A failed lot from the script is reworked with
+  a fresh `Agent` spawn; verification and re-planning stay outside the script.
+  Files: `SKILL.md`, `references/routing.md`.
+- **Worktrees.** Parallel code lots in one repository run with
+  `isolation: "worktree"` and merge at `INTEGRATE`; exclusivity windows keep
+  covering resources that worktrees do not isolate. File: `SKILL.md`.
+- **Runtime discovery.** Forced model or effort
+  (`CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, `CLAUDE_CODE_EFFORT_LEVEL`), capacity
+  (20 subagents by default, nesting depth 3), `/tasks` for effective values,
+  PR monitoring. Files: `SKILL.md`, `references/planning.md`.
+
+### P3 — lighter
+
+- Removed from `SKILL.md` what repeats the Agent tool's own description
+  (parallel spawning mechanics, no polling); 302 → 297 lines despite the
+  additions above.
+- Token usage: the orchestrator still never estimates it, and the report now
+  points the user to `/usage`, which breaks usage down by subagent.
+- Absolute rules rewritten with their scope and reason (executor contract,
+  delegation floor, verifier triggers), since current models follow such
+  rules to the letter.
+
+### Codex review of v5 (same day)
+
+Report `docs/reviews/2026-11-28-203833-plan-delegate-verify-v5-codex.md`
+(not versioned). All eight findings and the suggestion were retained:
+
+- Workflow opt-in separated from the request to delegate (see above).
+- Telemetry caps top-tier turns by cycle class (standard 0, demanding 1,
+  critical `max(2, C + 1)`); v4 applied the critical formula to every cycle.
+  Cycles without a recorded risk keep the v4 cap.
+- Telemetry takes a lot's status from its last execution turn; v4 reported
+  `DONE` as soon as any turn had passed, even after a failed rework.
+- Orchestrator-executed lots (`small` and the other authorized reasons) are
+  counted in `material_lots` and `lot_status`.
+- Effort up is a fresh spawn (`SendMessage` keeps the effort); a refused spawn
+  is re-spawned with a reworded prompt, not resumed.
+- The discovery wave is cycle 0, outside the execution budgets.
+- The CLI wait examples are wrapped in `timeout`.
+- Rework of a lot that ran inside a `Workflow` is defined.
+- The closing quote of SKILL.md, a repeat of the loop, was removed.
+
+### Full Codex review of v5 (same day)
+
+Report `docs/reviews/2026-11-28-204550-plan-delegate-verify-v5-full-codex.md`
+(not versioned), on the whole skill rather than the diff. Thirteen of the
+fourteen findings were retained; the one on `ultracode` was not, since it is
+Claude Code's own session-wide opt-in for workflows (the text now says so).
+
+- A refused act is handed to the user; it becomes an authorized `user-gate`
+  execution only on their explicit go-ahead in the conversation.
+- Exclusivity: a hold and a write each span their turn, so a write declared at
+  close is no longer dated back to its open, and a write before a hold no
+  longer counts as a breach.
+- A lot's status comes from its last material turn, delegated or executed by
+  the orchestrator.
+- A close event no longer resets `--material yes` to `unknown`.
+- Discovery turns get their own role (`discovery`) and never count as lots.
+- The report checks each cycle's child turns against its turn budget, lists
+  cycles executed only by the orchestrator, and flags cycles that record
+  effort without `--risk`; `N` and `C` count delegated lots.
+- A permission block later resolved is no longer reported as final.
+- A turn still open is not counted as a first-pass failure.
+- The two-rework limit applies per failure mode; a replacement without a
+  `SendMessage` attempt is accepted after a refused spawn or a `Workflow` lot
+  (`--engine workflow`).
+- The merge wait checks `state = MERGED` instead of a non-empty `mergedAt`.
+- `Workflow` waves run at each model's default effort, which the plan must use.
+- The README no longer claims an over-routing detection the script does not do.
+- Also fixed: the recording warning fired whenever phases were used; it now
+  fires only for turns merged by the legacy heuristic.
+
+### Compatibility and tests
+
+- `scripts/telemetry.py` reads v3 and v4 JSONL files unchanged; `effort` is
+  optional, and a missing effort is reported.
+- `scripts/test_telemetry.py`: 42 unit tests (18 from v4, 24 new).
+- Reports on v4 files can differ, always as corrections: a lot's status
+  follows its last material turn; a cycle recorded as `standard` or
+  `demanding` gets its stricter top-tier cap and its turn budget; a resolved
+  permission block is no longer final; an open first turn is not a failure;
+  the two-rework limit is counted per failure mode.
+- Out of scope: the Codex variant of the skill (`skills/codex/plan-delegate-verify`).
+
 ## v4 — 2026-09-13
 
 Source: post-mortem of the orchestration session of 2026-09-13 (audit resumed

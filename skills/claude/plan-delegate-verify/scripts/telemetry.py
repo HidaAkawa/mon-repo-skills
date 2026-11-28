@@ -1,12 +1,23 @@
 #!/usr/bin/env python3
-"""Lightweight append-only routing telemetry for plan-delegate-verify (Claude Code, v4).
+"""Lightweight append-only routing telemetry for plan-delegate-verify (Claude Code, v5).
 
 Stores JSONL in the session scratchpad (or the system temp directory) and
 produces compact aggregate reports. Standard-library only.
 
-Claude Code specifics: a single routing axis (model tier), no reasoning-effort
-field, no platform token/credit usage, and an explicit rework mode that
-distinguishes SendMessage follow-ups from fresh spawns.
+Claude Code specifics: two routing axes (model tier and the per-call
+reasoning ``effort`` of the Agent tool), no platform token/credit usage
+visible to the orchestrator (the user reads it with ``/usage``), and an
+explicit rework mode that distinguishes SendMessage follow-ups from fresh
+spawns.
+
+v5 additions, all optional and backward compatible with v3/v4 files:
+- ``effort``: the effort passed to the Agent tool (or the model's default).
+  The report breaks turns down by effort and by route (``model@effort``).
+- top-tier turns are ``fable`` turns at any effort and ``opus`` turns at
+  effort high, xhigh or max; an ``opus`` turn without recorded effort
+  (v3/v4 files) still counts as top-tier, as before.
+- ``effort_up`` rework mode, ``depth_failure`` escalation reason, and the
+  ``small`` authorized execution reason (work under the delegation floor).
 
 v4 additions, all optional and backward compatible with v3 files:
 - ``exec_class`` / ``exec_reason``: an orchestrator material execution is either
@@ -38,24 +49,26 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-ROLES = ("planner", "executor", "verifier", "rework", "replacement", "orchestrator")
+ROLES = ("discovery", "planner", "executor", "verifier", "rework", "replacement", "orchestrator")
 EXEC_ROLES = {"executor", "rework", "replacement"}
 RESULTS = ("PASS", "FAIL", "BLOCKED", "CANCELLED", "UNKNOWN")
 CAPABILITIES = ("efficient", "balanced", "strong", "frontier", "unknown")
-TOP_TIERS = {"strong", "frontier"}
 MODEL_TIER = {"haiku": "efficient", "sonnet": "balanced", "opus": "strong", "fable": "frontier"}
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+HIGH_EFFORTS = {"high", "xhigh", "max"}
 MATERIAL = ("yes", "no", "unknown")
-REWORK_MODES = ("sendmessage", "fresh_same_tier", "tier_up", "spec_fix", "reword")
+REWORK_MODES = ("sendmessage", "fresh_same_tier", "effort_up", "tier_up", "spec_fix", "reword")
 ESCALATION_REASONS = (
-    "instruction_miss", "context_failure", "capability_failure",
+    "instruction_miss", "context_failure", "depth_failure", "capability_failure",
     "specification_failure", "permission_block", "other",
 )
 EXEC_CLASSES = ("authorized", "fallback")
-EXEC_REASONS = (
-    "single-browser", "user-gate", "non-delegable-tool", "trivial-glue", "fallback",
-)
+AUTHORIZED_REASONS = ("single-browser", "user-gate", "non-delegable-tool", "trivial-glue", "small")
+EXEC_REASONS = AUTHORIZED_REASONS + ("fallback",)
 BLOCK_KINDS = ("permission", "dependency", "user-decision", "external", "other")
 PHASES = ("open", "close")
+ENGINES = ("agent", "workflow")
+RISKS = ("standard", "demanding", "critical")
 BASE_TOP_TIER_CAP = 2
 
 
@@ -102,9 +115,35 @@ def tier_of(model: str | None, explicit: str | None) -> str:
     return MODEL_TIER.get((model or "").lower(), "unknown")
 
 
+def is_top_tier(capability: str, effort: str | None) -> bool:
+    """fable at any effort; opus at high/xhigh/max, or with no recorded effort (legacy)."""
+    if capability == "frontier":
+        return True
+    if capability == "strong":
+        return effort is None or effort in HIGH_EFFORTS
+    return False
+
+
+def route_of(model: str | None, effort: str | None) -> str:
+    m = model or "unknown"
+    return f"{m}@{effort}" if effort else m
+
+
 def top_tier_cap(critical_lots: int) -> int:
-    """Cycle cap on opus/fable child turns: max(2, C + 1)."""
+    """Critical-cycle cap on top-tier child turns: max(2, C + 1)."""
     return max(BASE_TOP_TIER_CAP, critical_lots + 1)
+
+
+def cycle_top_tier_cap(cycle_risk: str | None, critical_lots: int) -> int:
+    """Cap by cycle class: standard 0, demanding 1, critical max(2, C + 1).
+
+    A cycle with no recorded risk (legacy files) keeps the v4 cap max(2, C + 1).
+    """
+    if cycle_risk == "standard":
+        return 0
+    if cycle_risk == "demanding":
+        return 1
+    return top_tier_cap(critical_lots)
 
 
 def _turn_key(e: dict[str, Any]) -> tuple:
@@ -155,6 +194,7 @@ def coalesce_turns(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
         if target is not None and target.get("phase") is None:
             pending.pop(key)
             _merge_close(target, e)
+            target["merged_by_heuristic"] = True
             merged += 1
             continue
         turns.append(e)
@@ -168,44 +208,86 @@ def _merge_close(target: dict[str, Any], close: dict[str, Any]) -> None:
     for k, v in close.items():
         if k in ("phase", "timestamp"):
             continue
+        if k == "material" and v == "unknown":
+            continue
         if v is not None:
             target[k] = v
     target["closed_at"] = close.get("timestamp")
     target["phase"] = "closed"
 
 
+def _span(t: dict[str, Any]) -> tuple[str, str | None]:
+    """Time span of a turn: [open, close]; a turn still open runs to None (now)."""
+    if t.get("opened_at"):
+        return t["opened_at"], t.get("closed_at")
+    at = t.get("timestamp") or ""
+    return at, at
+
+
 def exclusivity_breaches(turns: list[dict[str, Any]]) -> list[str]:
     """Detect writes on a resource while another lot holds it exclusively.
 
-    Uses opened_at/closed_at when present. A turn without timing holds its
-    resource only at its own instant, so single-event lots are not flagged
-    unless another lot writes the same resource in the same cycle.
+    A hold recorded with an open event lasts from its open to its close (or to
+    now while still open). A write counts over the whole span of its turn, so
+    a write declared at close is not dated back to the turn's open. A legacy
+    hold recorded as a single event has no span: it is flagged only against a
+    write in the same cycle.
     """
-    holds: list[tuple[str, str, str, str | None, str]] = []  # (resource, lot, open, close, cycle)
-    for t in turns:
-        for r in _as_list(t.get("exclusive")):
-            holds.append((r, str(t.get("lot")), t.get("opened_at") or t.get("timestamp") or "",
-                          t.get("closed_at") or (None if t.get("opened_at") else t.get("timestamp")),
-                          str(t.get("cycle"))))
     out = []
-    for t in turns:
-        touched = set(_as_list(t.get("writes"))) | set(_as_list(t.get("exclusive")))
-        if not touched:
-            continue
-        at = t.get("opened_at") or t.get("timestamp") or ""
-        for r, lot, o, c, cyc in holds:
-            if r not in touched or lot == str(t.get("lot")):
-                continue
-            inside = (o <= at and (c is None or at <= c)) or (c is None and cyc == str(t.get("cycle")))
-            if inside:
-                out.append(f"'{t.get('lot')}' ({t.get('role')}) wrote '{r}' while '{lot}' held it")
+    for h in turns:
+        for r in _as_list(h.get("exclusive")):
+            h_lot, h_cycle = str(h.get("lot")), str(h.get("cycle"))
+            timed = bool(h.get("opened_at"))
+            h_start, h_end = _span(h)
+            for t in turns:
+                if str(t.get("lot")) == h_lot:
+                    continue
+                if r not in set(_as_list(t.get("writes"))) | set(_as_list(t.get("exclusive"))):
+                    continue
+                if timed:
+                    w_start, w_end = _span(t)
+                    overlap = (h_end is None or w_start <= h_end) and (w_end is None or w_end >= h_start)
+                else:
+                    overlap = str(t.get("cycle")) == h_cycle
+                if overlap:
+                    out.append(f"'{t.get('lot')}' ({t.get('role')}) wrote '{r}' while '{h_lot}' held it")
     return sorted(set(out))
+
+
+def _status(e: dict[str, Any]) -> str:
+    result = e.get("result") or "UNKNOWN"
+    if result == "PASS":
+        return "DONE"
+    if result == "BLOCKED":
+        return "BLOCKED-PERMISSION" if e.get("block_kind") == "permission" else "BLOCKED"
+    return result
+
+
+def cycle_turn_budget(cycle_risk: str | None, n: int) -> int | None:
+    """Child-turn budget of an execution cycle; None when its class is unknown."""
+    if cycle_risk == "standard":
+        return n + 1
+    if cycle_risk == "demanding":
+        return n + min(2, n) + 1
+    if cycle_risk == "critical":
+        return n + min(2, n) + 2
+    return None
+
+
+def _counts_for_lot(e: dict[str, Any]) -> bool:
+    """Turns that decide a lot's status: material execution, delegated or not."""
+    if e.get("role") in EXEC_ROLES:
+        return e.get("material") != "no"
+    return e.get("role") == "orchestrator" and e.get("material") == "yes"
 
 
 def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
     turns, merged = coalesce_turns(events)
 
     by_model = Counter()
+    by_effort = Counter()
+    by_route = Counter()
+    top_tier = 0
     by_capability = Counter()
     by_role = Counter()
     by_subagent = Counter()
@@ -216,6 +298,9 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
     top_tier_by_cycle = Counter()
     turns_by_cycle = Counter()
     critical_lots_by_cycle: dict[str, set] = defaultdict(set)
+    exec_lots_by_cycle: dict[str, set] = defaultdict(set)
+    effort_cycles_without_risk: set = set()
+    risk_by_cycle: dict[str, str] = {}
     block_kinds = Counter()
     permission_blocked_lots: list[str] = []
     exec_by_class = Counter()
@@ -240,18 +325,31 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
         by_result[result] += 1
         cycle = e.get("cycle")
         cyc = str(cycle) if cycle is not None else None
+        risk = e.get("risk")
+        if cyc is not None and risk in RISKS and e.get("material") == "yes":
+            if cyc not in risk_by_cycle or RISKS.index(risk) > RISKS.index(risk_by_cycle[cyc]):
+                risk_by_cycle[cyc] = risk
 
         if role != "orchestrator":
             child_turns += 1
             by_model[e.get("model") or "unknown"] += 1
+            by_effort[e.get("effort") or "unspecified"] += 1
+            by_route[route_of(e.get("model"), e.get("effort"))] += 1
             by_capability[cap] += 1
             by_subagent[e.get("subagent_type") or "unknown"] += 1
+            top = is_top_tier(cap, e.get("effort"))
+            if top:
+                top_tier += 1
             if cyc is not None:
                 turns_by_cycle[cyc] += 1
-                if cap in TOP_TIERS:
+                if top:
                     top_tier_by_cycle[cyc] += 1
                 if role in EXEC_ROLES and e.get("risk") == "critical" and e.get("lot"):
                     critical_lots_by_cycle[cyc].add(str(e["lot"]))
+                if role in EXEC_ROLES and e.get("material") != "no" and e.get("lot"):
+                    exec_lots_by_cycle[cyc].add(str(e["lot"]))
+                if e.get("effort") and role != "discovery":
+                    effort_cycles_without_risk.add(cyc)
 
         if e.get("lot"):
             lot_events[str(e["lot"])].append(e)
@@ -268,7 +366,7 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
             kind = e.get("block_kind") or "unspecified"
             block_kinds[kind] += 1
             if kind == "permission" and e.get("lot"):
-                permission_blocked_lots.append(str(e["lot"]))
+                permission_blocked_lots.append(str(e["lot"]))  # history, resolved or not
 
         for r in _as_list(e.get("exclusive")):
             exclusive_resources[r].add(str(e.get("lot")))
@@ -299,46 +397,64 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
     continuity_num = cycles_with_delegated_material & continuity_den
 
     completed_lots = 0
+    orchestrator_lots = 0
+    completed_orchestrator_lots = 0
     lots_with_exec = 0
     first_pass_pass = 0
+    first_pass_total = 0
     retried_lots = 0
     escalated_lots = 0
     over_reworked_lots = []
     replacement_without_sendmessage = []
     first_pass_by_model = defaultdict(lambda: [0, 0])
+    first_pass_by_route = defaultdict(lambda: [0, 0])
     lot_status: dict[str, str] = {}
 
     for lot, es in lot_events.items():
-        execs = [e for e in es if e.get("role") in EXEC_ROLES]
+        deciding = [e for e in es if _counts_for_lot(e)]
+        if not deciding:
+            continue
+        # The last material turn decides, delegated or executed by the
+        # orchestrator: a lot reopened after its evidence was invalidated is
+        # not DONE because an earlier turn passed.
+        status = _status(deciding[-1])
+        lot_status[lot] = status
+        execs = [e for e in deciding if e.get("role") in EXEC_ROLES]
         if not execs:
+            orchestrator_lots += 1
+            if status == "DONE":
+                completed_orchestrator_lots += 1
             continue
         lots_with_exec += 1
-        last = execs[-1]
-        if any(e.get("result") == "PASS" for e in execs):
+        if status == "DONE":
             completed_lots += 1
-            lot_status[lot] = "DONE"
-        elif last.get("result") == "BLOCKED":
-            lot_status[lot] = "BLOCKED-PERMISSION" if last.get("block_kind") == "permission" else "BLOCKED"
-        else:
-            lot_status[lot] = last.get("result") or "UNKNOWN"
 
         first = execs[0]
-        passed_first = first.get("result") == "PASS"
-        fm = first.get("model") or "unknown"
-        first_pass_by_model[fm][1] += 1
-        if passed_first:
-            first_pass_pass += 1
-            first_pass_by_model[fm][0] += 1
+        if first.get("result", "UNKNOWN") != "UNKNOWN":  # a pending first turn has no verdict yet
+            fm = first.get("model") or "unknown"
+            fr = route_of(first.get("model"), first.get("effort"))
+            first_pass_total += 1
+            first_pass_by_model[fm][1] += 1
+            first_pass_by_route[fr][1] += 1
+            if first.get("result") == "PASS":
+                first_pass_pass += 1
+                first_pass_by_model[fm][0] += 1
+                first_pass_by_route[fr][0] += 1
 
         reworks = execs[1:]
         if reworks:
             retried_lots += 1
-        if len(reworks) > 2:
-            over_reworked_lots.append(lot)
+        # At most two reworks per diagnosed failure mode, not per lot.
+        per_mode = Counter(e.get("escalation_reason") or "unspecified" for e in reworks)
+        for mode, n in sorted(per_mode.items()):
+            if n > 2:
+                over_reworked_lots.append(f"{lot} ({mode})")
         if any(e.get("escalation_from") and e.get("escalation_to") for e in reworks):
             escalated_lots += 1
         modes = [e.get("rework_mode") for e in reworks]
-        if any(e.get("role") == "replacement" for e in reworks) and "sendmessage" not in modes:
+        # No agent to resume after a refused spawn or inside a Workflow wave.
+        resumable = first.get("engine") != "workflow" and "reword" not in modes
+        if resumable and any(e.get("role") == "replacement" for e in reworks) and "sendmessage" not in modes:
             replacement_without_sendmessage.append(lot)
 
     def success_map(d):
@@ -347,17 +463,23 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
             for k, v in sorted(d.items())
         }
 
-    top_tier = sum(by_capability[t] for t in TOP_TIERS)
-    cycles_sorted = sorted(turns_by_cycle, key=lambda x: (len(x), x))
+    cycles_sorted = sorted(set(turns_by_cycle) | cycles_with_material, key=lambda x: (len(x), x))
+    final_permission_blocked = sorted(l for l, st in lot_status.items() if st == "BLOCKED-PERMISSION")
 
     report = {
         "events": len(events),
         "merged_close_events": merged,
+        "heuristic_merges": sum(1 for x in turns if x.get("merged_by_heuristic")),
         "child_turns": child_turns,
         "lots": lots_with_exec,
         "completed_lots": completed_lots,
+        "orchestrator_lots": orchestrator_lots,
+        "material_lots": lots_with_exec + orchestrator_lots,
+        "completed_material_lots": completed_lots + completed_orchestrator_lots,
         "lot_status": lot_status,
         "by_model": dict(by_model),
+        "by_effort": dict(by_effort),
+        "by_route": dict(by_route),
         "by_capability": dict(by_capability),
         "by_role": dict(by_role),
         "by_subagent_type": dict(by_subagent),
@@ -366,16 +488,21 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
             c: {
                 "child_turns": turns_by_cycle[c],
                 "top_tier_turns": top_tier_by_cycle[c],
+                "cycle_risk": risk_by_cycle.get(c),
+                "execution_lots": len(exec_lots_by_cycle[c]),
+                "turn_budget": cycle_turn_budget(risk_by_cycle.get(c), len(exec_lots_by_cycle[c])),
                 "critical_lots": len(critical_lots_by_cycle[c]),
-                "top_tier_cap": top_tier_cap(len(critical_lots_by_cycle[c])),
+                "top_tier_cap": cycle_top_tier_cap(risk_by_cycle.get(c), len(critical_lots_by_cycle[c])),
+                "risk_missing_with_effort": c in effort_cycles_without_risk and c not in risk_by_cycle,
             }
             for c in cycles_sorted
         },
         "first_pass": {
             "passed": first_pass_pass,
-            "total": lots_with_exec,
-            "rate_pct": pct(first_pass_pass, lots_with_exec),
+            "total": first_pass_total,
+            "rate_pct": pct(first_pass_pass, first_pass_total),
             "by_model": success_map(first_pass_by_model),
+            "by_route": success_map(first_pass_by_route),
         },
         "retry": {
             "lots": retried_lots,
@@ -404,14 +531,15 @@ def aggregate(events: list[dict[str, Any]]) -> dict[str, Any]:
         },
         "blocks": {
             "by_kind": dict(block_kinds),
-            "permission_blocked_lots": sorted(set(permission_blocked_lots)),
+            "permission_blocked_lots": final_permission_blocked,
+            "permission_blocked_history": sorted(set(permission_blocked_lots)),
         },
         "exclusivity": {
             "resources": {r: sorted(lots) for r, lots in sorted(exclusive_resources.items())},
             "breaches": exclusivity_breaches(turns),
         },
         "top_tier_share_pct": pct(top_tier, child_turns),
-        "platform_usage": "not exposed by the Claude Code Agent tool",
+        "platform_usage": "not exposed to the orchestrator; the user can read per-subagent usage with /usage",
     }
     report["diagnostics"] = diagnostics(report)
     return report
@@ -424,10 +552,10 @@ def diagnostics(r: dict[str, Any]) -> list[str]:
     d = r["delegation"]
     dc = d["continuity_pct"]
 
-    if r.get("merged_close_events"):
+    if r.get("heuristic_merges"):
         out.append(
-            f"Recording: {r['merged_close_events']} close event(s) merged into their open turn; "
-            "prefer --phase open/close so turns are counted once."
+            f"Recording: {r['heuristic_merges']} turn(s) recorded without --phase were merged by "
+            "heuristic; prefer --phase open/close so turns are counted once."
         )
     if fp is not None and fp < 65:
         out.append("Possible under-routing: overall first-pass success is below 65%.")
@@ -447,7 +575,7 @@ def diagnostics(r: dict[str, Any]) -> list[str]:
         out.append(
             f"Classification gap: {d['unclassified_events']} orchestrator material event(s) without "
             "--exec-class (treated as fallback); record authorized executions with "
-            "--exec-class authorized --exec-reason <single-browser|user-gate|non-delegable-tool|trivial-glue>."
+            "--exec-class authorized --exec-reason <" + "|".join(AUTHORIZED_REASONS) + ">."
         )
     auth = d["orchestrator_by_class"].get("authorized", 0)
     if auth:
@@ -458,17 +586,37 @@ def diagnostics(r: dict[str, Any]) -> list[str]:
         if stats["total"] >= 3 and stats["rate_pct"] is not None and stats["rate_pct"] < 60:
             out.append(
                 f"Possible under-routing for model '{m}': first-pass success "
-                f"{stats['rate_pct']}% across {stats['total']} lots; consider starting similar lots one tier up."
+                f"{stats['rate_pct']}% across {stats['total']} lots; consider starting similar lots "
+                "one effort level or one tier up."
             )
+    unspecified = r["by_effort"].get("unspecified", 0)
+    if unspecified:
+        out.append(
+            f"Recording: {unspecified} child turn(s) without --effort; opus turns among them count "
+            "as top-tier. Record the effort passed, or the model's default."
+        )
     for lot in r["retry"]["over_reworked_lots"]:
-        out.append(f"Rework discipline: lot '{lot}' exceeded two rework attempts; it should have been re-planned.")
+        out.append(f"Rework discipline: lot {lot} exceeded two reworks for one failure mode; "
+                   "it should have been re-planned.")
     for lot in r["retry"]["replacement_without_sendmessage"]:
         out.append(f"Rework discipline: lot '{lot}' spawned a replacement without trying a SendMessage rework first.")
     for c, s in r["by_cycle"].items():
+        if s["turn_budget"] is not None and s["child_turns"] > s["turn_budget"]:
+            out.append(
+                f"Budget: cycle {c} used {s['child_turns']} child turns, above its {s['cycle_risk']} "
+                f"budget of {s['turn_budget']} for {s['execution_lots']} execution lot(s)."
+            )
+        if s["risk_missing_with_effort"]:
+            out.append(
+                f"Recording: cycle {c} has no --risk; its budgets cannot be checked and the legacy "
+                "top-tier cap max(2, C + 1) applies."
+            )
         if s["top_tier_turns"] > s["top_tier_cap"]:
             out.append(
-                f"Budget: cycle {c} used {s['top_tier_turns']} top-tier turns, above its cap of "
-                f"{s['top_tier_cap']} (max(2, critical lots {s['critical_lots']} + 1))."
+                f"Budget: cycle {c} used {s['top_tier_turns']} top-tier turns (fable, or opus at high+ effort), "
+                f"above its cap of {s['top_tier_cap']} "
+                f"({s['cycle_risk'] or 'unclassified'} cycle; critical cycles allow max(2, C + 1), "
+                f"C = {s['critical_lots']})."
             )
     for lot in r["blocks"]["permission_blocked_lots"]:
         out.append(
@@ -486,7 +634,8 @@ def print_report(r: dict[str, Any]) -> None:
     print("ROUTING AUDIT")
     print("=" * 60)
     print(f"Events: {r['events']}  | Child turns: {r['child_turns']}  | "
-          f"Lots: {r['lots']}  | Completed: {r['completed_lots']}")
+          f"Material lots: {r['material_lots']} ({r['lots']} delegated, "
+          f"{r['orchestrator_lots']} by the orchestrator)  | Completed: {r['completed_material_lots']}")
     if r.get("merged_close_events"):
         print(f"(open/close pairs merged: {r['merged_close_events']})")
     print()
@@ -501,6 +650,8 @@ def print_report(r: dict[str, Any]) -> None:
         print()
 
     section("By model", r["by_model"])
+    section("By effort", r["by_effort"])
+    section("By route (model@effort)", r["by_route"])
     section("By tier", r["by_capability"])
     section("By role", r["by_role"])
     section("By subagent_type", r["by_subagent_type"])
@@ -508,8 +659,9 @@ def print_report(r: dict[str, Any]) -> None:
     print("By cycle")
     print("-" * 8)
     for c, s in r["by_cycle"].items():
-        print(f"cycle {c:<6} child turns {s['child_turns']:<4} top-tier {s['top_tier_turns']}/{s['top_tier_cap']} "
-              f"(critical lots {s['critical_lots']})")
+        budget = s["turn_budget"] if s["turn_budget"] is not None else "-"
+        print(f"cycle {c:<6} {s['cycle_risk'] or 'unclassified':<12} child turns {s['child_turns']}/{budget:<4} "
+              f"top-tier {s['top_tier_turns']}/{s['top_tier_cap']} (critical lots {s['critical_lots']})")
     print()
 
     fp = r["first_pass"]
@@ -562,7 +714,7 @@ def cmd_init(args):
 
 
 def build_event(args) -> dict[str, Any]:
-    if args.role in EXEC_ROLES | {"planner", "verifier"} and not args.model:
+    if args.role in EXEC_ROLES | {"planner", "verifier", "discovery"} and not args.model:
         raise SystemExit("--model is required for child-agent roles")
     if args.role in {"rework", "replacement"} and not args.rework_mode:
         raise SystemExit("--rework-mode is required for rework/replacement events")
@@ -571,7 +723,9 @@ def build_event(args) -> dict[str, Any]:
     if args.role == "orchestrator" and args.material == "yes" and not args.exec_class:
         raise SystemExit("--exec-class authorized|fallback is required for orchestrator material execution")
     if args.exec_class == "authorized" and (not args.exec_reason or args.exec_reason == "fallback"):
-        raise SystemExit("--exec-reason single-browser|user-gate|non-delegable-tool|trivial-glue is required with --exec-class authorized")
+        raise SystemExit("--exec-reason " + "|".join(AUTHORIZED_REASONS) + " is required with --exec-class authorized")
+    if args.effort and args.role == "orchestrator":
+        raise SystemExit("--effort applies only to child-agent roles")
     if args.block_kind and args.result != "BLOCKED":
         raise SystemExit("--block-kind requires --result BLOCKED")
     event = {
@@ -585,7 +739,9 @@ def build_event(args) -> dict[str, Any]:
         "material": args.material,
         "model": args.model,
         "capability": tier_of(args.model, args.capability) if args.model else None,
+        "effort": args.effort,
         "subagent_type": args.subagent_type,
+        "engine": args.engine,
         "initial_model": args.initial_model,
         "result": args.result,
         "block_kind": args.block_kind,
@@ -636,9 +792,14 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--risk", choices=("standard", "demanding", "critical"))
     s.add_argument("--material", default="unknown", choices=MATERIAL)
     s.add_argument("--model", help="Exact Agent tool model override: haiku | sonnet | opus | fable")
+    s.add_argument("--effort", choices=EFFORTS,
+                   help="Effort passed to the Agent tool, or the model's default when none was passed "
+                        "(opus/haiku: medium; sonnet/fable: high).")
     s.add_argument("--capability", default="unknown", choices=CAPABILITIES,
                    help="Only needed for a model the script does not know.")
     s.add_argument("--subagent-type")
+    s.add_argument("--engine", choices=ENGINES,
+                   help="workflow for a turn run by agent() inside a Workflow wave; default agent.")
     s.add_argument("--initial-model")
     s.add_argument("--result", default="UNKNOWN", choices=RESULTS)
     s.add_argument("--block-kind", choices=BLOCK_KINDS,

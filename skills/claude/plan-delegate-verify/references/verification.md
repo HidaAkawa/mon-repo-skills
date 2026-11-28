@@ -1,4 +1,4 @@
-# Verification Reference (Claude Code, v4)
+# Verification Reference (Claude Code, v5)
 
 Read this reference when deterministic evidence is insufficient, when work is
 critical, or when deciding whether an independent verifier is worth a child
@@ -48,20 +48,23 @@ Spawn a fresh independent verifier only when at least one holds:
   with high confidence;
 - sources or verification results materially conflict.
 
-Do not spawn a verifier merely because a lot was reworked.
+Do not spawn a verifier merely because a lot was reworked, nor to
+double-check work that deterministic evidence already proves: current models
+verify their own work, and extra verification turns add cost without
+catching more.
 
 ## Verifier routing
 
-Route the verifier one tier above the executor:
+Route the verifier one step above the executor, at `high` effort:
 
-- `haiku` executor → `sonnet` verifier;
-- `sonnet` executor → `opus` verifier;
-- `opus` executor → `fable` verifier when exposed.
+- `haiku@*` executor → `sonnet@high` verifier;
+- `sonnet@*` executor → `opus@high` verifier;
+- `opus@*` executor → `fable@high` verifier when exposed.
 
-If the executor already used the strongest available tier, use the same tier in
-a fresh context with the executor's reasoning hidden.
+If the executor already used the strongest available tier, use the same tier
+at a higher effort, in a fresh context with the executor's reasoning hidden.
 
-The verifier counts against the cycle budget and its top-tier cap.
+The verifier counts against the cycle budget and, on a top-tier route, its top-tier cap.
 
 ## Verifier isolation
 
