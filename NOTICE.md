@@ -35,7 +35,13 @@ SOFTWARE.
 
 - Fusion des deux skills amont : `grill-me` n'était en amont qu'un alias
   déléguant à `grilling`. La version d'ici est autonome.
-- Retrait de `disable-model-invocation: true`, afin que d'autres skills — en
-  particulier `std-dev-project` — puissent invoquer l'interrogation eux-mêmes.
+- Retrait de `disable-model-invocation: true`, afin que d'autres skills
+  puissent invoquer l'interrogation eux-mêmes.
 - Ajout d'une section de cadrage, permettant à un skill appelant de moduler la
   profondeur et le rythme des questions selon le profil de l'utilisateur.
+  `max_questions_par_salve` y plafonne la taille des salves amont ; les
+  décisions tranchées via `profil` comptent comme réglées dans la frontière.
+- Recherche des faits par sous-agent rendue conditionnelle : sur une plateforme
+  qui n'en offre pas, l'agent cherche lui-même avant la salve.
+- Ajout de la consigne de répondre dans la langue de l'utilisateur et de ne
+  nommer aucun modèle ni produit d'agent.

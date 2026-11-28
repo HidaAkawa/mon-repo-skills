@@ -4,12 +4,19 @@
 lui-même.
 
 Une interrogation sans complaisance sur un plan, une décision ou une conception,
-jusqu'à ce qu'une compréhension partagée soit atteinte. L'agent descend chaque
-branche de l'arbre de décision, résout les dépendances une à une, et propose
-systématiquement sa réponse recommandée.
+jusqu'à ce qu'une compréhension partagée soit atteinte. L'agent représente le
+sujet comme un arbre de décision et l'interroge par **salves** : chaque salve
+pose toute la **frontière**, c'est-à-dire toutes les questions dont les
+prérequis sont déjà tranchés. Une question qui dépend d'une autre encore ouverte
+attend la salve suivante.
 
-Le principe : les *faits* se cherchent dans l'environnement, les *décisions*
-reviennent à l'utilisateur.
+Chaque question est numérotée et accompagnée de la réponse recommandée, formulée
+pour qu'un « oui » l'accepte.
+
+Le principe : les *faits* se cherchent dans l'environnement — si possible par un
+sous-agent, sans bloquer les questions qui n'en dépendent pas — et les
+*décisions* reviennent à l'utilisateur. La session se termine quand la frontière
+est vide : toutes les branches visitées, rien de supposé en silence.
 
 ## Utilisation
 
@@ -28,15 +35,12 @@ accepte un bloc de cadrage. Un skill appelant peut restreindre l'interrogation :
 | Clé | Effet |
 |---|---|
 | `profil` | Toute décision hors de portée de l'utilisateur est tranchée pour lui et expliquée, au lieu de lui être posée |
-| `max_questions_par_salve` | Surcharge le défaut « une question à la fois » |
+| `max_questions_par_salve` | Plafonne la taille d'une salve (par défaut : toute la frontière). `1` donne une question à la fois |
 | `sujets` | Liste exhaustive des sujets que la session doit couvrir |
 | `verrouille` | Décisions déjà actées, à ne jamais rouvrir |
 | `vocabulaire` | Impose de définir ou d'éviter tout terme technique |
 
 Sans bloc de cadrage, le skill se comporte comme une interrogation libre.
-
-C'est ce mécanisme qu'utilise `std-dev-project` pour calibrer chaque phase sur
-le niveau réel de l'utilisateur.
 
 ## Origine
 
