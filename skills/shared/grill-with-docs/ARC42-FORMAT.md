@@ -138,8 +138,17 @@ options*: every option, with its pros and cons, and what is missing to decide.
 An **Accepted** ADR may add *Options envisagées* when the rejected alternatives
 are worth remembering.
 
-When an ADR supersedes another, set the old one's status to *Remplacé par
-ADR-NNNN* and start the new one's *Contexte* with *Remplace ADR-MMMM*.
+**Settling a Proposed ADR.** When a later decision settles a *Proposé* ADR,
+update that ADR in place — same number, same file: replace *Options envisagées*
+with *Décision* (keep the rejected options under *Options envisagées* only if
+they are worth remembering), set the status to *Accepté* and update the index.
+Never create a second ADR for the same decision.
+
+**Superseding an Accepted ADR.** A successor starts as *Proposé*, its *Contexte*
+opening with *Remplacerait ADR-MMMM*; the old ADR stays *Accepté* and still
+applies meanwhile. When the successor is accepted, change its opening to
+*Remplace ADR-MMMM*, set the old ADR's status to *Remplacé par ADR-NNNN* and
+update both rows of the index at once.
 
 ### What qualifies
 

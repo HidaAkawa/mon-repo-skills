@@ -75,3 +75,6 @@ reproduite ci-dessus (Copyright (c) 2026 Matt Pocock).
   emplacements, proposition d'une prochaine étape.
 - Écriture dans la langue du projet ; réponse dans la langue de l'utilisateur ;
   aucun modèle ni produit d'agent nommé.
+
+Chacun de ces deux skills porte aussi, dans son dossier, un fichier `LICENSE`
+reprenant cet avis MIT, afin qu'il accompagne toute copie du skill seul.

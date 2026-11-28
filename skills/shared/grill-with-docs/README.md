@@ -45,19 +45,27 @@ AsciiDoc compris. Elle est écrite dans la langue du projet. Les formats détail
 sont dans [ARC42-FORMAT.md](ARC42-FORMAT.md).
 
 Les ADR déjà acceptés sont verrouillés : le skill ne les rouvre que sur demande
-explicite, et le nouvel ADR remplace alors l'ancien.
+explicite. L'ancien ADR reste *Accepté* tant que son successeur est *Proposé*,
+et n'est marqué *Remplacé* qu'à l'acceptation du nouveau. Trancher un ADR
+*Proposé* existant le met à jour sans en créer un second.
 
 Si le dépôt contient plusieurs systèmes documentés en arc42, le skill déduit
 celui que vise la discussion, ou pose la question.
 
 ## Clôture
 
-Quand la frontière est vide, le skill :
+Une décision que l'utilisateur ne sait pas encore prendre est **différée** :
+elle est consignée, sort de la frontière, et les questions qui en dépendent sont
+suspendues pour la session. Quand la frontière est vide et qu'aucune recherche
+n'est en cours, le skill :
 
-1. vérifie la trace écrite : liste des fichiers créés ou modifiés, et écriture
-   de tout élément tranché qui n'aurait pas été consigné ;
+1. vérifie la trace écrite selon `ecriture` : en `ecrire`, il liste les fichiers
+   créés ou modifiés et écrit tout élément tranché qui n'aurait pas été
+   consigné ; en `proposer`, il soumet les dernières écritures en attente et
+   distingue celles acceptées, refusées ou en suspens ; en `rien`, il vérifie
+   que le récapitulatif porte chaque résultat et sa destination ;
 2. récapitule ce qui a été tranché et où chaque élément a été écrit, avec à part
-   les ADR *Proposés* et les questions ouvertes ;
+   les ADR *Proposés*, les questions ouvertes et les branches suspendues ;
 3. propose une prochaine étape.
 
 ## Invocation par un autre skill
@@ -77,7 +85,7 @@ cadrage :
 
 ## Origine
 
-Inspiré des skills `grill-with-docs` et `domain-modeling` de
-[mattpocock/skills](https://github.com/mattpocock/skills), sous licence MIT. Les
-modifications sont détaillées dans [NOTICE.md](../../../NOTICE.md) à la racine
-du dépôt.
+Inspiré des skills `grill-with-docs`, `grilling` et `domain-modeling` de
+[mattpocock/skills](https://github.com/mattpocock/skills), sous licence MIT :
+voir [LICENSE](LICENSE), qui accompagne le skill lorsqu'il est copié. Les
+modifications sont détaillées dans le `NOTICE.md` à la racine du dépôt source.

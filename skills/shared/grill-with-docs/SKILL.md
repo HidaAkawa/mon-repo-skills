@@ -47,6 +47,16 @@ outward and unblock the questions that depended on them. Write what the round
 resolved (see *Writing as you go*), then recompute the frontier before the next
 round.
 
+**Deferred decisions.** When I answer that I cannot decide yet, the decision is
+*deferred* for this session: write it down (see *Writing as you go*) with what
+would unblock it, take it out of the frontier, and suspend every question that
+depends on it. Do not ask it again in this session unless I bring it back; keep
+working the independent branches.
+
+**Pending lookups.** When every remaining question waits on a fact that is still
+being looked up, wait for that report and recompute the frontier. A frontier
+emptied only by a running lookup does not end the session.
+
 A calling skill may cap the size of a round — see *Scoping*. When the frontier
 is larger than the cap, ask the decisions that unblock the most others first and
 carry the rest over to the next round.
@@ -110,6 +120,7 @@ Route each outcome as follows, using the formats in
 | A term: the project's own word for a thing | The glossary, chapter 12 |
 | A decision that passes the three ADR gates | A new ADR, status *Accepted*, indexed in chapter 9 |
 | An ADR-worthy decision I cannot make yet | A new ADR, status *Proposed*, listing every option considered, indexed in chapter 9 |
+| A decision that settles an existing *Proposed* ADR | That same ADR, keeping its number, now *Accepted*; never a new one |
 | Any other decision | The arc42 chapter it belongs to, with its exact value |
 | Any other question I cannot answer yet | Chapter 11, under *Open questions* |
 
@@ -126,24 +137,35 @@ decided. Never soften it into general prose.
 **The glossary holds vocabulary only** — no implementation detail, no spec, no
 scratch notes.
 
-**Reopening an accepted ADR** happens only when I explicitly ask. The new ADR
-then supersedes the old one, and the old one's status becomes *Superseded by
-ADR-NNNN*.
+**Reopening an accepted ADR** happens only when I explicitly ask. Until the
+revisit is decided, the old ADR stays *Accepted* and still applies; the new one
+is *Proposed* and names the ADR it would replace. Only once the new one is
+*Accepted* does the old one become *Superseded by ADR-NNNN*, with the
+cross-references and the chapter 9 index updated together.
 
 Create files and chapters lazily: only when they receive content. Never create
 an empty arc42 skeleton.
 
 ## When it ends
 
-The session is done when the frontier is empty: every branch of the design tree
-visited, nothing left silently assumed. Then close in three steps:
+The session is done when the frontier is empty and no lookup is still running:
+every branch of the design tree visited or suspended behind a deferred decision,
+nothing left silently assumed. Then close in three steps:
 
-1. **Check the paper trail.** List every file created or modified in this
-   session. Compare it with what was resolved: every term, decision and open
-   question must have a written trace. Write any missing one now, and say so.
+1. **Check the paper trail**, according to `ecriture` (see *Scoping*):
+   - `ecrire`: list every file created or modified in this session and compare
+     it with what was resolved — every term, decision, deferred decision and
+     open question must have a written trace. Write any missing one now, and
+     say so.
+   - `proposer`: submit the writes still awaiting an answer as a final round,
+     even though no question is left. Then report which writes were accepted
+     and applied, refused, or left pending. Never write a refused or unanswered
+     one.
+   - `rien`: write nothing; check that the recap below carries every outcome
+     with the file and chapter it would have gone to.
 2. **Recap.** Give a table of what was resolved and where each item was written
-   (file and chapter). List the ADRs left *Proposed* and the open questions
-   separately.
+   (file and chapter). List separately the ADRs left *Proposed*, the open
+   questions, and the branches suspended behind a deferred decision.
 3. **Next step.** Propose one concrete next step — for instance writing a spec,
    implementing, or grilling an open question once it is unblocked.
 
@@ -167,7 +189,10 @@ strictly. A scope may set:
   the frontier within these topics is empty.
 - **`verrouille`** — decisions already settled. Never reopen them; treat them as
   settled nodes of the tree and as constraints on everything that follows.
-  Accepted ADRs are added to it automatically.
+  Accepted ADRs found in the project are locked the same way, with one
+  difference: I may unlock one by explicitly asking to revisit it (see
+  *Reopening an accepted ADR*). Decisions locked by a calling skill can never be
+  unlocked.
 - **`vocabulaire`** — when set to plain language, define every technical term at
   first use or avoid it entirely.
 - **`ecriture`** — how the documentation is written:

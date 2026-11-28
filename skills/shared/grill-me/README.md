@@ -45,6 +45,6 @@ Sans bloc de cadrage, le skill se comporte comme une interrogation libre.
 ## Origine
 
 Dérivé des skills `grill-me` et `grilling` de
-[mattpocock/skills](https://github.com/mattpocock/skills), sous licence MIT.
-Les modifications sont détaillées dans [NOTICE.md](../../../NOTICE.md) à la
-racine du dépôt.
+[mattpocock/skills](https://github.com/mattpocock/skills), sous licence MIT :
+voir [LICENSE](LICENSE), qui accompagne le skill lorsqu'il est copié. Les
+modifications sont détaillées dans le `NOTICE.md` à la racine du dépôt source.

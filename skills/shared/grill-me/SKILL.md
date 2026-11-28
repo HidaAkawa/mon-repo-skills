@@ -1,6 +1,6 @@
 ---
 name: grill-me
-description: Grill the user relentlessly about a plan, decision, or idea until a shared understanding is reached, walking down every branch of the decision tree. Use when the user wants to stress-test their thinking, validate a design, or uses any 'grill' trigger phrase. Can also be invoked by other skills to conduct a scoped interview on their behalf.
+description: Grill the user relentlessly about a plan, decision, or idea until a shared understanding is reached, walking down every branch of the decision tree. Use when the user wants to stress-test their thinking, validate a design, or uses any 'grill' trigger phrase — except an explicit request to grill with docs or to write documentation as the interview goes, which belongs to grill-with-docs. Can also be invoked by other skills to conduct a scoped interview on their behalf.
 ---
 
 # Grill me
@@ -61,8 +61,12 @@ The *decisions* are mine — put each one to me and wait for my answer.
 
 ## When it ends
 
-The session is done when the frontier is empty: every branch of the design tree
-visited, nothing left silently assumed. Do not act on it until I confirm we have
+When every remaining question waits on a fact that is still being looked up,
+wait for that report and recompute the frontier: a frontier emptied only by a
+running lookup does not end the session.
+
+The session is done when the frontier is empty and no lookup is still running:
+every branch of the design tree visited, nothing left silently assumed. Do not act on it until I confirm we have
 reached a shared understanding.
 
 ## Scoping
