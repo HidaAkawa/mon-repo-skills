@@ -40,8 +40,9 @@ chaque vague, jalon ou compaction de contexte jusqu'à ce que l'objectif soit
    que tous les critères globaux ne sont pas satisfaits.
 
 Chaque lot précise sa mission, ses entrées, son périmètre d'écriture, ses
-critères de fin, ses dépendances, son routage et son niveau de risque. Deux
-agents ne modifient jamais simultanément les mêmes fichiers.
+critères de fin, ses dépendances, sa catégorie d'opération, la conséquence de
+l'action, la difficulté concrète éventuelle et son routage. Deux agents ne
+modifient jamais simultanément les mêmes fichiers.
 
 ## Budget, routage et télémétrie
 
@@ -55,10 +56,43 @@ Il ne contient aucun identifiant de modèle figé. Les modèles, niveaux d'effor
 et limites de concurrence sont découverts dans le contrat d'outils actif. Une
 capacité absente ou impossible à classer est héritée de la session et signalée.
 
-Le script `scripts/telemetry.py` enregistre hors du dépôt les rôles, modèles,
-niveaux d'effort, reprises et escalades. Son rapport final permet de détecter le
-sous-routage, le sur-routage ou un abandon progressif de la délégation. Les
-tokens et crédits ne sont consignés que si la plateforme les expose réellement.
+Le routage porte sur l'opération réellement déléguée, pas sur le prestige ou la
+complexité du domaine étudié. Le volume documentaire, un dépôt d'infrastructure
+ou un sujet de sécurité ne suffisent pas à monter de niveau. Une difficulté
+d'exécution concrète ou une conséquence critique peut en revanche justifier
+immédiatement un modèle plus puissant.
+
+Le classement selon une grille explicite reste au niveau économique. L'analyse
+contradictoire — remettre en cause des regroupements, déduire des prérequis ou
+distinguer des contrats — dispose d'une catégorie `analytical_review`, dont le
+point de départ est `balanced/medium`, ajustable selon la difficulté réelle.
+Une couverture exhaustive ne suffit pas à valider ces jugements : les preuves
+structurelles et sémantiques sont suivies séparément.
+
+Avant chaque lancement, une décision compacte consigne l'opération, les critères
+de réussite, la route initiale résolue, le modèle et l'effort retenus, ainsi que
+la justification du niveau. Ce choix opérationnel ne déclenche pas à lui seul
+une demande d'approbation utilisateur.
+
+Le script `scripts/telemetry.py` enregistre hors du dépôt cette décision avant le
+lancement, puis son résultat, sous le même identifiant de tentative. Son rapport
+agrégé permet de détecter le sous-routage, le sur-routage ou un abandon progressif
+de la délégation sans imprimer un journal verbeux. Les tokens et crédits ne sont
+consignés que si la plateforme les expose réellement.
+
+Les missions `verifier` comptent dans les missions déléguées et la continuité.
+Leur réussite décrit la qualité de la revue ; un verdict distinct, facultatif,
+décrit l'artefact examiné. Les anciens journaux sans ce verdict restent lisibles
+avec une valeur inconnue. Une action externe entièrement préparée et déjà
+autorisée peut exceptionnellement être exécutée par l'orchestrateur sous contrôle
+des préconditions, de la cible, de la version et des doublons ; elle est tracée
+séparément et ne compte pas comme délégation.
+
+Les nouvelles décisions exigent un cycle, un statut matériel et un plan de
+vérification explicites. Les reprises conservent l'identifiant de mission et
+référencent la tentative précédente ; le script en déduit le compteur de reprise
+et les transitions. Les anciens journaux restent lisibles, mais les taux dont
+les informations de filiation manquent sont déclarés indisponibles.
 
 ## Garanties
 
@@ -67,10 +101,17 @@ tokens et crédits ne sont consignés que si la plateforme les expose réellemen
 - Les prompts délégués sont autonomes et bornent précisément les écritures.
 - Les résultats sont vérifiés critère par critère avec `PASS`, `FAIL` ou
   `BLOCKED`.
-- Les reprises sont ciblées, diagnostiquées et limitées à deux par lot.
-- Les échecs sont classés avant toute hausse de modèle ou d'effort.
+- Les reprises sont ciblées et diagnostiquées ; après deux reprises du même mode
+  d'échec concret, le lot est replanifié.
+- Les problèmes d'entrée, d'effort et de capacité sont distingués avant toute
+  hausse de modèle ou d'effort.
+- Toute route supérieure à la route initiale cite une difficulté d'exécution
+  concrète ou une conséquence critique.
 - Aucun résultat n'est déclaré terminé tant qu'un critère requis reste non
   vérifié ou bloqué sans explication.
+- La restitution commence par le résultat compréhensible et indique une action
+  utilisateur précise seulement si elle est nécessaire ; les preuves techniques
+  restent dans une section distincte.
 
 ## Contenu
 
@@ -83,7 +124,10 @@ plan-delegate-verify/
 ├── references/
 │   ├── routing.md
 │   ├── telemetry.md
-│   └── verification.md
-└── scripts/
-    └── telemetry.py
+│   ├── verification.md
+│   └── evaluation.md
+├── scripts/
+│   └── telemetry.py
+└── tests/
+    └── test_telemetry.py
 ```
