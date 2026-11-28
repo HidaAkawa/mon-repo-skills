@@ -19,9 +19,7 @@ du design ou du contenu.
 4. La réponse originale de Claude est conservée dans un rapport immuable.
 5. Codex vérifie chaque constat, applique les corrections autorisées et consigne
    ses décisions dans une résolution séparée.
-6. Toute contre-revue autonome doit être confirmée explicitement ; une
-   préautorisation `std-dev-project` v4 est acceptée seulement pour sa version,
-   son jalon et son budget `2 / 3 / 4`.
+6. Toute contre-revue doit être confirmée explicitement.
 
 ## Choix du modèle
 
@@ -179,9 +177,7 @@ Utilise $claude-independent-review pour faire une revue sécurité de ce projet.
 
 Une demande explicite autorise la revue initiale. Une contre-revue autonome des
 corrections demande toujours une nouvelle confirmation et le runner exige
-`--confirm-counter-review`. Lors d'un appel par `std-dev-project`, l'option
-`--sdp-authorized` fait valider et consommer la préautorisation bornée de
-`.sdp/state.json` v4.
+`--confirm-counter-review`.
 
 Les politiques créées dans les projets ne résident pas dans ce dépôt de skills.
 Les rapports restent dans leurs projets sous `docs/reviews/`, hors Git ; les

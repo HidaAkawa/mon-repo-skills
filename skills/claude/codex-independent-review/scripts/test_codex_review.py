@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import concurrent.futures
 import importlib.util
 import json
 import os
@@ -46,38 +45,6 @@ def policy_data(**overrides):
     }
     data.update(overrides)
     return data
-
-
-def sdp_state_data(*, level="standard", maximum=2, used=0, version="v1", milestone="lot-ready", mode="codex"):
-    return {
-        "schema_version": 4,
-        "project": {"name": "Fixture", "origin": "new", "archetype": "api"},
-        "stage": {"id": "verify", "status": "in-progress", "iteration": 1},
-        "profile": {"development": "guided", "operations": "guided", "assurance": "guided"},
-        "guarantee": {"level": level, "reasons": [], "review_if": []},
-        "baseline": {"id": f"BL-API-{level.upper()}-v1", "catalog_version": "1.0", "overrides": []},
-        "assumptions": [],
-        "risks": [],
-        "derogations": [],
-        "reviews": {
-            "mode": mode,
-            "authorization": {"source": "std-dev-project-v4", "version": version, "granted": True},
-            "counter_reviews": {"maximum": maximum, "used": used},
-            "milestones": [{"id": milestone, "status": "open"}],
-            "reports": [],
-        },
-        "delivery": {
-            "working_version": version,
-            "candidate_version": None,
-            "forge": "none",
-            "branch": None,
-            "change_request_url": None,
-            "ci_status": "local-green",
-        },
-        "documents": {},
-        "last_commit": None,
-        "updated_at": "2026-08-08",
-    }
 
 
 def write_json(path: Path, value) -> None:
@@ -351,58 +318,6 @@ class ModelDiscoveryTests(unittest.TestCase):
         self.assertEqual(payload["source"], "embedded_catalog")
 
 
-class StdDevAuthorizationTests(unittest.TestCase):
-    def test_budget_is_bound_to_guarantee_and_consumed_atomically(self):
-        with tempfile.TemporaryDirectory() as container:
-            root = Path(container)
-            write_json(root / ".sdp/state.json", sdp_state_data(level="elevated", maximum=3))
-            granted = review.validate_sdp_authorization(root, ["lot-ready"], consume=True)
-            self.assertEqual(granted["used"], 1)
-            self.assertEqual(granted["maximum"], 3)
-            stored = json.loads((root / ".sdp/state.json").read_text(encoding="utf-8"))
-            self.assertEqual(stored["reviews"]["counter_reviews"]["used"], 1)
-
-    def test_rejects_claude_mode_state(self):
-        with tempfile.TemporaryDirectory() as container:
-            root = Path(container)
-            write_json(root / ".sdp/state.json", sdp_state_data(mode="claude"))
-            with self.assertRaises(review.ReviewError) as caught:
-                review.validate_sdp_authorization(root, ["lot-ready"])
-            self.assertIn("Codex", str(caught.exception))
-
-    def test_rejects_wrong_version_budget_milestone_and_exhaustion(self):
-        with tempfile.TemporaryDirectory() as container:
-            root = Path(container)
-            write_json(root / ".sdp/state.json", sdp_state_data(used=2, maximum=2))
-            with self.assertRaises(review.ReviewError):
-                review.validate_sdp_authorization(root, ["lot-ready"])
-            write_json(root / ".sdp/state.json", sdp_state_data(level="standard", maximum=4))
-            with self.assertRaises(review.ReviewError):
-                review.validate_sdp_authorization(root, ["lot-ready"])
-            write_json(root / ".sdp/state.json", sdp_state_data())
-            with self.assertRaises(review.ReviewError):
-                review.validate_sdp_authorization(root, ["autre-jalon"])
-            with self.assertRaises(review.ReviewError):
-                review.validate_sdp_authorization(root, [])
-
-    def test_concurrent_consumption_is_serialized(self):
-        with tempfile.TemporaryDirectory() as container:
-            root = Path(container)
-            write_json(root / ".sdp/state.json", sdp_state_data(level="critical", maximum=4))
-
-            def consume():
-                try:
-                    return review.validate_sdp_authorization(root, ["lot-ready"], consume=True)["used"]
-                except review.ReviewError:
-                    return None
-
-            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                results = [value for value in pool.map(lambda _: consume(), range(4)) if value is not None]
-            self.assertEqual(sorted(results), [1, 2, 3, 4])
-            stored = json.loads((root / ".sdp/state.json").read_text(encoding="utf-8"))
-            self.assertEqual(stored["reviews"]["counter_reviews"]["used"], 4)
-
-
 class SnapshotTests(unittest.TestCase):
     def _project(self, container: Path) -> Path:
         root = container / "project"
@@ -674,39 +589,20 @@ class ReviewExecutionTests(unittest.TestCase):
             self.assertEqual(status, 1)
             self.assertIn("--confirm-counter-review", error)
 
-    def test_sdp_authorization_is_consumed_only_after_the_report_lands(self):
+    def test_confirmed_counter_review_creates_a_report(self):
         with tempfile.TemporaryDirectory() as container_name:
             container = Path(container_name)
             root, fake = self._project_and_fake(container)
-            write_json(root / ".sdp/state.json", sdp_state_data())
             audit = root / "docs/reviews/previous.md"
             audit.parent.mkdir(parents=True, exist_ok=True)
             audit.write_text("rapport précédent\n", encoding="utf-8")
-
-            with temporary_environment(FAKE_CODEX_MODE="failure"):
-                status, _, _ = self._invoke(
-                    root, fake, ["--kind", "counter", "--audit-context", str(audit), "--sdp-authorized"]
-                )
-            self.assertEqual(status, 1)
-            stored = json.loads((root / ".sdp/state.json").read_text(encoding="utf-8"))
-            self.assertEqual(stored["reviews"]["counter_reviews"]["used"], 0)
-
             status, output, error = self._invoke(
-                root, fake, ["--kind", "counter", "--audit-context", str(audit), "--sdp-authorized"]
+                root, fake, ["--kind", "counter", "--audit-context", str(audit), "--confirm-counter-review"]
             )
             self.assertEqual(status, 0, error)
-            stored = json.loads((root / ".sdp/state.json").read_text(encoding="utf-8"))
-            self.assertEqual(stored["reviews"]["counter_reviews"]["used"], 1)
-            self.assertEqual(json.loads(output)["authorization"]["used"], 1)
-
-    def test_sdp_authorization_is_refused_outside_a_counter_review(self):
-        with tempfile.TemporaryDirectory() as container_name:
-            container = Path(container_name)
-            root, fake = self._project_and_fake(container)
-            write_json(root / ".sdp/state.json", sdp_state_data())
-            status, _, error = self._invoke(root, fake, ["--sdp-authorized"])
-            self.assertEqual(status, 1)
-            self.assertIn("contre-revue", error)
+            payload = json.loads(output)
+            self.assertEqual(payload["status"], "created")
+            self.assertNotIn("authorization", payload)
 
 
 def shutil_which(name: str):

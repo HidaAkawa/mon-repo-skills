@@ -12,8 +12,6 @@ propres à une plateforme.
 | Skill | Rôle | Claude | Codex |
 |---|---|:---:|:---:|
 | [`grill-me`](skills/shared/grill-me/) | Interroge sans relâche sur un plan ou une conception jusqu'à compréhension partagée | ✓ | ✓ |
-| [`std-dev-project`](skills/codex/std-dev-project/) | Livre un projet par un cycle v4 en cinq étapes, avec baselines automatiques, six documents canoniques, lots délégués à des sous-agents, revues bornées et CI/PR itérative | — | ✓ |
-| [`std-dev-project`](skills/claude/std-dev-project/) | Version native Claude Code du précédent : mêmes étapes, gates et documents, portés sur le suivi de tâches, le mode plan et l'outil Agent | ✓ | — |
 | [`claude-independent-review`](skills/codex/claude-independent-review/) | Fait intervenir Claude comme reviewer indépendant en lecture seule, Codex gardant l'arbitrage | — | ✓ |
 | [`codex-independent-review`](skills/claude/codex-independent-review/) | Miroir du précédent : Codex devient le reviewer en lecture seule, Claude Code gardant l'arbitrage | ✓ | — |
 | [`plan-delegate-verify`](skills/codex/plan-delegate-verify/) | Orchestre en boucle persistante des lots indépendants, leur routage, leur délégation, leur vérification et la replanification jusqu'au résultat global | — | ✓ |
@@ -91,11 +89,9 @@ skills/
 ├── shared/     skills fonctionnant sur Claude Code et Codex
 │   └── grill-me/
 ├── codex/      skills dépendant de fonctions propres à Codex
-│   ├── std-dev-project/
 │   ├── claude-independent-review/
 │   └── plan-delegate-verify/
 └── claude/     skills dépendant de fonctions propres à Claude Code
-    ├── std-dev-project/
     ├── codex-independent-review/
     └── plan-delegate-verify/
 ```

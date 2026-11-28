@@ -11,8 +11,8 @@ la sécurité, du design ou du contenu.
 
 C'est le miroir de [`claude-independent-review`](../../codex/claude-independent-review/),
 qui inverse les rôles. Les deux skills partagent le même contrat externe —
-politique JSON versionnée, pointeur délimité, rapport immuable, autorisation
-bornée `std-dev-project` — mais leur mécanique diffère là où les deux CLI
+politique JSON versionnée, pointeur délimité, rapport immuable, contre-revue
+toujours confirmée — mais leur mécanique diffère là où les deux CLI
 diffèrent réellement ; voir [Écarts assumés](#écarts-assumés).
 
 ## Workflow
@@ -24,9 +24,7 @@ diffèrent réellement ; voir [Écarts assumés](#écarts-assumés).
 4. La réponse originale de Codex est conservée dans un rapport immuable.
 5. Claude Code vérifie chaque constat, applique les corrections autorisées et
    consigne ses décisions dans une résolution séparée.
-6. Toute contre-revue autonome doit être confirmée explicitement ; une
-   préautorisation `std-dev-project` v4 est acceptée seulement pour sa version,
-   son jalon et son budget `2 / 3 / 4`.
+6. Toute contre-revue doit être confirmée explicitement.
 
 ## Choix du modèle
 
@@ -198,9 +196,7 @@ Utilise codex-independent-review pour faire une revue sécurité de ce projet.
 
 Une demande explicite autorise la revue initiale. Une contre-revue autonome des
 corrections demande toujours une nouvelle confirmation et le runner exige
-`--confirm-counter-review`. Lors d'un appel par `std-dev-project`, l'option
-`--sdp-authorized` fait valider et consommer la préautorisation bornée de
-`.sdp/state.json` v4, à condition que `reviews.mode` y vaille `codex`.
+`--confirm-counter-review`.
 
 Les politiques créées dans les projets ne résident pas dans ce dépôt de skills.
 Les rapports restent dans leurs projets sous `docs/reviews/`, hors Git ; les

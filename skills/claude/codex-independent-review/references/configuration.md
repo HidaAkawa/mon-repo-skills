@@ -95,7 +95,7 @@ Il n'existe pas de plafond de tours. Le CLI Codex n'expose aucune option équiva
 
 ## Jalons
 
-Écrire chaque condition comme un état observable par l'agent principal. Le jalon autorise une revue initiale après annonce, jamais à lui seul une contre-revue. Une contre-revue autonome exige `--confirm-counter-review` après confirmation explicite. `--sdp-authorized` remplace cette attestation seulement si `.sdp/state.json` v4 autorise le même jalon et la même version avec un budget `2 / 3 / 4` encore disponible, et si `reviews.mode` vaut `codex`. Combiner les jalons compatibles portant sur le même snapshot.
+Écrire chaque condition comme un état observable par l'agent principal. Le jalon autorise une revue initiale après annonce, jamais à lui seul une contre-revue. Une contre-revue autonome exige `--confirm-counter-review` après confirmation explicite. Combiner les jalons compatibles portant sur le même snapshot.
 
 `focus_paths` cadre la mission mais ne réduit pas le snapshot normal. Après dépassement des seuils, utiliser des motifs `--include` validés ponctuellement par l'utilisateur. `git_baseline` indique la référence comparée au worktree ; utiliser `HEAD` par défaut et `null` hors Git.
 

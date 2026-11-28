@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import concurrent.futures
 import importlib.util
 import io
 import json
@@ -51,38 +50,6 @@ def policy_data(**overrides):
     }
     data.update(overrides)
     return data
-
-
-def sdp_state_data(*, level="standard", maximum=2, used=0, version="v1", milestone="lot-ready"):
-    return {
-        "schema_version": 4,
-        "project": {"name": "Fixture", "origin": "new", "archetype": "api"},
-        "stage": {"id": "verify", "status": "in-progress", "iteration": 1},
-        "profile": {"development": "guided", "operations": "guided", "assurance": "guided"},
-        "guarantee": {"level": level, "reasons": [], "review_if": []},
-        "baseline": {"id": f"BL-API-{level.upper()}-v1", "catalog_version": "1.0", "overrides": []},
-        "assumptions": [],
-        "risks": [],
-        "derogations": [],
-        "reviews": {
-            "mode": "claude",
-            "authorization": {"source": "std-dev-project-v4", "version": version, "granted": True},
-            "counter_reviews": {"maximum": maximum, "used": used},
-            "milestones": [{"id": milestone, "status": "open"}],
-            "reports": [],
-        },
-        "delivery": {
-            "working_version": version,
-            "candidate_version": None,
-            "forge": "none",
-            "branch": None,
-            "change_request_url": None,
-            "ci_status": "local-green",
-        },
-        "documents": {},
-        "last_commit": None,
-        "updated_at": "2026-08-08",
-    }
 
 
 def write_json(path: Path, value) -> None:
@@ -484,69 +451,6 @@ class ModelDiscoveryTests(unittest.TestCase):
         self.assertIn("claude-opus-5", {model["id"] for model in payload["models"]})
 
 
-class StdDevAuthorizationTests(unittest.TestCase):
-    def test_budget_is_exactly_bound_to_guarantee_and_consumed_atomically(self):
-        for level, maximum in (("standard", 2), ("elevated", 3), ("critical", 4)):
-            with self.subTest(level=level), tempfile.TemporaryDirectory() as root_name:
-                root = Path(root_name)
-                state_path = root / review.SDP_STATE_RELATIVE
-                write_json(state_path, sdp_state_data(level=level, maximum=maximum))
-
-                result = review.validate_sdp_authorization(root, ["lot-ready"], consume=True)
-
-                self.assertEqual(result["maximum"], maximum)
-                self.assertEqual(result["used"], 1)
-                self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["reviews"]["counter_reviews"]["used"], 1)
-
-    def test_rejects_wrong_version_budget_milestone_and_exhaustion(self):
-        fixtures = []
-        wrong_version = sdp_state_data()
-        wrong_version["reviews"]["authorization"]["version"] = "v0"
-        fixtures.append((wrong_version, "version de travail"))
-        fixtures.append((sdp_state_data(maximum=3), "niveau de garantie"))
-        fixtures.append((sdp_state_data(used=2), "épuisé"))
-        fixtures.append((sdp_state_data(milestone="design-review"), "Jalon absent"))
-        external_mode = sdp_state_data()
-        external_mode["reviews"]["mode"] = "external-prompt"
-        fixtures.append((external_mode, "n'active pas"))
-        for state, message in fixtures:
-            with self.subTest(message=message), tempfile.TemporaryDirectory() as root_name:
-                root = Path(root_name)
-                write_json(root / review.SDP_STATE_RELATIVE, state)
-                with self.assertRaisesRegex(review.ReviewError, message):
-                    review.validate_sdp_authorization(root, ["lot-ready"], consume=True)
-                self.assertEqual(
-                    json.loads((root / review.SDP_STATE_RELATIVE).read_text(encoding="utf-8"))["reviews"]["counter_reviews"]["used"],
-                    state["reviews"]["counter_reviews"]["used"],
-                )
-
-    def test_concurrent_consumption_is_serialized(self):
-        with tempfile.TemporaryDirectory() as root_name:
-            root = Path(root_name)
-            state_path = root / review.SDP_STATE_RELATIVE
-            write_json(state_path, sdp_state_data(level="critical", maximum=4))
-            real_atomic_write = review._atomic_write
-
-            def delayed_atomic_write(*args, **kwargs):
-                time.sleep(0.05)
-                return real_atomic_write(*args, **kwargs)
-
-            with mock.patch.object(review, "_atomic_write", side_effect=delayed_atomic_write):
-                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
-                    results = list(
-                        executor.map(
-                            lambda _: review.validate_sdp_authorization(root, ["lot-ready"], consume=True),
-                            range(2),
-                        )
-                    )
-
-            self.assertEqual({result["used"] for result in results}, {1, 2})
-            self.assertEqual(
-                json.loads(state_path.read_text(encoding="utf-8"))["reviews"]["counter_reviews"]["used"],
-                2,
-            )
-
-
 class SnapshotTests(unittest.TestCase):
     def _installed_project(self, root: Path):
         proposal = root.parent / f"{root.name}-proposal.json"
@@ -903,91 +807,6 @@ class ReviewExecutionTests(unittest.TestCase):
             )
             self.assertEqual(status, 0, error)
             self.assertEqual(json.loads(output)["status"], "created")
-
-    def test_sdp_authorized_counter_review_consumes_bound_budget(self):
-        with tempfile.TemporaryDirectory() as container_name:
-            container = Path(container_name)
-            root, fake = self._project_and_fake(container)
-            audit = root / "previous-review.md"
-            audit.write_text("# Previous review\n", encoding="utf-8")
-            state_path = root / review.SDP_STATE_RELATIVE
-            write_json(state_path, sdp_state_data())
-
-            status, output, error = self._invoke(
-                root,
-                fake,
-                ["--kind", "counter", "--audit-context", str(audit), "--sdp-authorized"],
-            )
-
-            self.assertEqual(status, 0, error)
-            self.assertEqual(json.loads(output)["authorization"]["source"], "std-dev-project-v4")
-            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["reviews"]["counter_reviews"]["used"], 1)
-
-    def test_failed_sdp_counter_review_does_not_consume_budget(self):
-        with tempfile.TemporaryDirectory() as container_name:
-            container = Path(container_name)
-            root, fake = self._project_and_fake(container)
-            audit = root / "previous-review.md"
-            audit.write_text("# Previous review\n", encoding="utf-8")
-            state_path = root / review.SDP_STATE_RELATIVE
-            write_json(state_path, sdp_state_data())
-
-            with temporary_environment(FAKE_CLAUDE_MODE="failure"):
-                status, _, _ = self._invoke(
-                    root,
-                    fake,
-                    ["--kind", "counter", "--audit-context", str(audit), "--sdp-authorized"],
-                )
-
-            self.assertNotEqual(status, 0)
-            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["reviews"]["counter_reviews"]["used"], 0)
-
-    def test_sdp_session_lock_prevents_concurrent_reviewer_invocation(self):
-        with tempfile.TemporaryDirectory() as container_name:
-            container = Path(container_name)
-            root, fake = self._project_and_fake(container)
-            audit = root / "previous-review.md"
-            audit.write_text("# Previous review\n", encoding="utf-8")
-            write_json(root / review.SDP_STATE_RELATIVE, sdp_state_data())
-            count = container / "invocations.log"
-
-            def run_review(_):
-                arguments = review.build_parser().parse_args(
-                    [
-                        "review",
-                        "--project",
-                        str(root),
-                        "--mission",
-                        "Concurrent bounded review.",
-                        "--milestone",
-                        "lot-ready",
-                        "--kind",
-                        "counter",
-                        "--audit-context",
-                        str(audit),
-                        "--sdp-authorized",
-                        "--claude",
-                        str(fake),
-                    ]
-                )
-                try:
-                    return review.command_review(arguments, MODULE_PATH.parents[1])["status"]
-                except review.ReviewError as exc:
-                    return str(exc)
-
-            with temporary_environment(FAKE_CLAUDE_COUNT=count, FAKE_CLAUDE_DELAY=0.2), mock.patch.object(
-                review, "STATE_LOCK_TIMEOUT_SECONDS", 0.05
-            ):
-                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
-                    results = list(executor.map(run_review, range(2)))
-
-            self.assertEqual(results.count("created"), 1)
-            self.assertTrue(any("Verrou de budget" in result for result in results))
-            self.assertEqual(count.read_text(encoding="utf-8").splitlines(), ["1"])
-            self.assertEqual(
-                json.loads((root / review.SDP_STATE_RELATIVE).read_text(encoding="utf-8"))["reviews"]["counter_reviews"]["used"],
-                1,
-            )
 
 
 @unittest.skipUnless(os.environ.get("RUN_LIVE_CLAUDE") == "1", "live Claude smoke test disabled")

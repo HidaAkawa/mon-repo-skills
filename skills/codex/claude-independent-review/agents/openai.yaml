@@ -1,4 +1,4 @@
 interface:
   display_name: "Revue indépendante Claude"
   short_description: "Piloter des revues Claude isolées et bornées"
-  default_prompt: "Utilise $claude-independent-review pour configurer, lancer, contre-revoir ou désactiver des revues indépendantes en lecture seule, avec audits ignorés par Git et autorisation std-dev-project v4 strictement bornée."
+  default_prompt: "Utilise $claude-independent-review pour configurer, lancer, contre-revoir ou désactiver des revues indépendantes en lecture seule, avec audits ignorés par Git et contre-revues toujours confirmées."

@@ -29,7 +29,6 @@ from typing import Any, Iterable, Sequence
 
 SCHEMA_VERSION = 1
 CONFIG_RELATIVE = Path(".claude/codex-review.json")
-SDP_STATE_RELATIVE = Path(".sdp/state.json")
 REVIEW_IGNORE_RULE = "/docs/reviews/"
 POINTER_FILENAME = "CLAUDE.md"
 POINTER_START = "<!-- codex-independent-review:start -->"
@@ -38,7 +37,6 @@ EVIDENCE_DIRNAME = ".independent-review-evidence"
 MAX_DIFF_BYTES = 25 * 1024 * 1024
 PROGRESS_HEARTBEAT_SECONDS = 15.0
 SECONDS_PER_MINUTE = 60.0
-STATE_LOCK_TIMEOUT_SECONDS = 30.0
 ALLOWED_REVIEW_TYPES = {"code", "architecture", "security", "design", "content", "general"}
 ALLOWED_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 MOVING_MODEL_ALIASES = {
@@ -431,16 +429,14 @@ def _pointer_block(language: str) -> str:
             "## Revue indépendante Codex\n\n"
             "Lorsque `.claude/codex-review.json` existe, utiliser `codex-independent-review` aux jalons applicables "
             "avant de livrer le résultat. Les revues initiales configurées sont préautorisées après annonce. "
-            "Une contre-revue exige une confirmation explicite, sauf autorisation bornée et valide portée par "
-            "`.sdp/state.json` v4 lors d'un appel par `std-dev-project`."
+            "Une contre-revue exige toujours une confirmation explicite."
         )
     else:
         body = (
             "## Independent Codex review\n\n"
             "When `.claude/codex-review.json` exists, use `codex-independent-review` at applicable milestones "
             "before handing off the result. Configured initial reviews are pre-authorized after an announcement. "
-            "A counter-review requires explicit confirmation unless a valid, bounded `.sdp/state.json` v4 "
-            "authorization is supplied by `std-dev-project`."
+            "A counter-review always requires explicit confirmation."
         )
     return f"{POINTER_START}\n{body}\n{POINTER_END}"
 
@@ -553,142 +549,6 @@ def tracked_review_paths(project_root: Path, directories: Sequence[str] = ("docs
             continue
         tracked.extend(line for line in completed.stdout.splitlines() if line)
     return list(dict.fromkeys(tracked))
-
-
-@contextlib.contextmanager
-def _exclusive_state_lock(state_path: Path) -> Iterable[None]:
-    lock_root = Path(tempfile.gettempdir()) / "codex-independent-review-locks"
-    lock_root.mkdir(parents=True, exist_ok=True)
-    lock_name = hashlib.sha256(str(state_path.resolve()).encode("utf-8")).hexdigest() + ".lock"
-    lock_path = lock_root / lock_name
-    with lock_path.open("a+b") as stream:
-        stream.seek(0, os.SEEK_END)
-        if stream.tell() == 0:
-            stream.write(b"0")
-            stream.flush()
-        deadline = time.monotonic() + STATE_LOCK_TIMEOUT_SECONDS
-        while True:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-
-                    stream.seek(0)
-                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError as exc:
-                if time.monotonic() >= deadline:
-                    raise ReviewError("Verrou de budget std-dev-project indisponible après 30 secondes") from exc
-                time.sleep(0.05)
-        try:
-            yield
-        finally:
-            if os.name == "nt":
-                import msvcrt
-
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
-
-
-def _evaluate_sdp_authorization(
-    path: Path,
-    milestone_ids: Sequence[str],
-    *,
-    consume: bool,
-) -> dict[str, Any]:
-    data = load_json(path)
-    if data.get("schema_version") != 4:
-        raise ReviewError("L'autorisation std-dev-project exige `.sdp/state.json` schema_version 4")
-    reviews = data.get("reviews")
-    delivery = data.get("delivery")
-    guarantee = data.get("guarantee")
-    if not isinstance(reviews, dict) or not isinstance(delivery, dict) or not isinstance(guarantee, dict):
-        raise ReviewError("État v4 incomplet pour autoriser une contre-revue")
-    if reviews.get("mode") != "codex":
-        raise ReviewError("L'état v4 n'active pas le reviewer Codex pour cette version")
-    authorization = reviews.get("authorization")
-    counter_reviews = reviews.get("counter_reviews")
-    if not isinstance(authorization, dict) or not isinstance(counter_reviews, dict):
-        raise ReviewError("Autorisation ou budget de contre-revue absent de l'état v4")
-    if authorization.get("source") != "std-dev-project-v4":
-        raise ReviewError("La source de l'autorisation n'est pas std-dev-project v4")
-    if authorization.get("granted") is not True:
-        raise ReviewError("Les contre-revues automatiques ne sont pas autorisées dans l'état v4")
-    working_version = delivery.get("working_version")
-    if not isinstance(working_version, str) or authorization.get("version") != working_version:
-        raise ReviewError("L'autorisation de contre-revue ne couvre pas la version de travail")
-    level = guarantee.get("level")
-    expected_maximum = {"standard": 2, "elevated": 3, "critical": 4}.get(level)
-    maximum = counter_reviews.get("maximum")
-    used = counter_reviews.get("used")
-    if expected_maximum is None or maximum != expected_maximum:
-        raise ReviewError("Le budget de contre-revue ne correspond pas au niveau de garantie")
-    if type(used) is not int or used < 0 or used >= maximum:
-        raise ReviewError("Le budget de contre-revue est épuisé ou invalide")
-    declared: set[str] = set()
-    for item in reviews.get("milestones", []):
-        if isinstance(item, str):
-            declared.add(item)
-        elif isinstance(item, dict) and isinstance(item.get("id"), str):
-            declared.add(item["id"])
-    missing = [identifier for identifier in milestone_ids if identifier not in declared]
-    if not milestone_ids or missing:
-        raise ReviewError("Jalon absent de l'autorisation std-dev-project : " + ", ".join(missing or ["<aucun>"]))
-    if consume:
-        counter_reviews["used"] = used + 1
-        data["updated_at"] = dt.datetime.now(dt.timezone.utc).date().isoformat()
-        _atomic_write(
-            path,
-            (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
-            replace=True,
-        )
-    return {
-        "source": "std-dev-project-v4",
-        "version": working_version,
-        "maximum": maximum,
-        "used": used + (1 if consume else 0),
-        "milestones": list(milestone_ids),
-    }
-
-
-def validate_sdp_authorization(
-    project_root: Path,
-    milestone_ids: Sequence[str],
-    *,
-    consume: bool = False,
-) -> dict[str, Any]:
-    path = project_root / SDP_STATE_RELATIVE
-    _ensure_output_within(project_root, path, "État std-dev-project")
-    if not consume:
-        return _evaluate_sdp_authorization(path, milestone_ids, consume=False)
-    with _exclusive_state_lock(path):
-        return _evaluate_sdp_authorization(path, milestone_ids, consume=True)
-
-
-@contextlib.contextmanager
-def sdp_review_session(
-    project_root: Path,
-    milestone_ids: Sequence[str],
-    *,
-    enabled: bool,
-) -> Iterable[dict[str, Any] | None]:
-    if not enabled:
-        yield None
-        return
-    path = project_root / SDP_STATE_RELATIVE
-    _ensure_output_within(project_root, path, "État std-dev-project")
-    with _exclusive_state_lock(path):
-        yield {
-            "path": path,
-            "authorization": _evaluate_sdp_authorization(path, milestone_ids, consume=False),
-        }
 
 
 def install_policy(project_root: Path, proposal_path: Path, replace: bool) -> dict[str, Any]:
@@ -1794,13 +1654,9 @@ def command_review(arguments: argparse.Namespace, skill_root: Path) -> dict[str,
     test_evidence = [Path(value).resolve() if Path(value).is_absolute() else project_root / value for value in arguments.test_evidence]
     if arguments.kind == "counter" and not audit_context:
         raise ReviewError("Une contre-revue exige au moins un --audit-context")
-    if arguments.sdp_authorized and arguments.kind != "counter":
-        raise ReviewError("--sdp-authorized s'applique uniquement à une contre-revue")
     if arguments.confirm_counter_review and arguments.kind != "counter":
         raise ReviewError("--confirm-counter-review s'applique uniquement à une contre-revue")
-    if arguments.sdp_authorized and arguments.confirm_counter_review:
-        raise ReviewError("Choisir soit la confirmation ponctuelle, soit l'autorisation std-dev-project")
-    if arguments.kind == "counter" and not (arguments.confirm_counter_review or arguments.sdp_authorized):
+    if arguments.kind == "counter" and not arguments.confirm_counter_review:
         raise ReviewError(
             "Une contre-revue autonome exige --confirm-counter-review après confirmation explicite de l'utilisateur"
         )
@@ -1810,14 +1666,7 @@ def command_review(arguments: argparse.Namespace, skill_root: Path) -> dict[str,
     except (OSError, UnicodeError) as exc:
         raise ReviewError(f"Mandat de contrôleur illisible : {mandate_path}: {exc}") from exc
     reporter.emit("validate", "completed", model=policy.model, effort=policy.effort)
-    authorization = None
-    with sdp_review_session(
-        project_root,
-        arguments.milestone,
-        enabled=arguments.sdp_authorized,
-    ) as authorization_session, tempfile.TemporaryDirectory(prefix="codex-independent-review-") as temporary_name:
-        if authorization_session is not None:
-            authorization = authorization_session["authorization"]
+    with tempfile.TemporaryDirectory(prefix="codex-independent-review-") as temporary_name:
         reporter.emit("snapshot", "started")
         snapshot = build_snapshot(
             project_root,
@@ -1868,36 +1717,14 @@ def command_review(arguments: argparse.Namespace, skill_root: Path) -> dict[str,
             arguments.milestone,
             slug,
         )
-        if arguments.sdp_authorized:
-            try:
-                assert authorization_session is not None
-                authorization = _evaluate_sdp_authorization(
-                    authorization_session["path"],
-                    arguments.milestone,
-                    consume=True,
-                )
-            except Exception:
-                report_path.unlink(missing_ok=True)
-                shutil.rmtree(evidence_path, ignore_errors=True)
-                _cleanup_empty([evidence_path.parent, report_path.parent])
-                raise
-            reporter.emit(
-                "authorization",
-                "consumed",
-                used=authorization["used"],
-                maximum=authorization["maximum"],
-            )
         reporter.emit("persist", "completed")
     reporter.emit("complete", "created")
-    result = {
+    return {
         "status": "created",
         "report": str(report_path),
         "evidence": str(evidence_path),
         "snapshot_sha256": snapshot.manifest["snapshot_sha256"],
     }
-    if authorization is not None:
-        result["authorization"] = authorization
-    return result
 
 
 @contextlib.contextmanager
@@ -1969,11 +1796,6 @@ def build_parser() -> argparse.ArgumentParser:
     review_parser.add_argument("--include", action="append", default=[])
     review_parser.add_argument("--test-evidence", action="append", default=[])
     review_parser.add_argument("--audit-context", action="append", default=[])
-    review_parser.add_argument(
-        "--sdp-authorized",
-        action="store_true",
-        help="Consommer l'autorisation bornée de `.sdp/state.json` v4 pour une contre-revue",
-    )
     review_parser.add_argument(
         "--confirm-counter-review",
         action="store_true",
