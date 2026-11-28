@@ -12,12 +12,14 @@ propres à une plateforme.
 | Skill | Rôle | Claude | Codex |
 |---|---|:---:|:---:|
 | [`grill-me`](skills/shared/grill-me/) | Interroge sans relâche sur un plan ou une conception jusqu'à compréhension partagée | ✓ | ✓ |
+| [`grill-with-docs`](skills/shared/grill-with-docs/) | Même interrogatoire, pointé sur un dépôt : écrit au fil de l'eau glossaire, ADR, décisions et questions ouvertes dans la documentation arc42 du projet | ✓ | ✓ |
 | [`claude-independent-review`](skills/codex/claude-independent-review/) | Fait intervenir Claude comme reviewer indépendant en lecture seule, Codex gardant l'arbitrage | — | ✓ |
 | [`codex-independent-review`](skills/claude/codex-independent-review/) | Miroir du précédent : Codex devient le reviewer en lecture seule, Claude Code gardant l'arbitrage | ✓ | — |
 | [`plan-delegate-verify`](skills/codex/plan-delegate-verify/) | Orchestre en boucle persistante des lots indépendants, leur routage, leur délégation, leur vérification et la replanification jusqu'au résultat global | — | ✓ |
 | [`plan-delegate-verify`](skills/claude/plan-delegate-verify/) | Version native Claude Code du précédent : même boucle persistante, budgets par cycle et télémétrie, portés sur l'outil Agent, `SendMessage` et un routage à un seul axe (tier de modèle) | ✓ | — |
 
-Trois skills existent en **deux variantes de même nom**, une par plateforme.
+`plan-delegate-verify` existe en **deux variantes de même nom**, une par
+plateforme.
 Elles ne se marchent jamais dessus à l'installation : `skills/codex/` va dans
 `~/.codex/skills/` et `skills/claude/` dans `~/.claude/skills/`. Chaque variante
 évolue pour elle-même — une amélioration de l'une ne se reporte pas
@@ -87,7 +89,8 @@ modifiée : la copie écrase sans prévenir.
 ```text
 skills/
 ├── shared/     skills fonctionnant sur Claude Code et Codex
-│   └── grill-me/
+│   ├── grill-me/
+│   └── grill-with-docs/
 ├── codex/      skills dépendant de fonctions propres à Codex
 │   ├── claude-independent-review/
 │   └── plan-delegate-verify/

@@ -1,0 +1,186 @@
+---
+name: grill-with-docs
+description: Grill the user relentlessly about a plan or design inside a repository and write everything that gets resolved into the project's arc42 documentation as the session goes — glossary terms, architecture decisions (ADRs), constraints, quality requirements and open questions. Use only when the user explicitly asks to grill with docs, to document a domain, its vocabulary or its architecture through an interview, or to write a glossary or ADR by grilling; for a grilling session that writes no files, use grill-me instead. Can also be invoked by other skills with a scope block.
+---
+
+# Grill with docs
+
+Interview me relentlessly about every aspect of this until we reach a shared
+understanding, and write what we resolve into the project's documentation the
+moment it resolves. Nothing decided in this session may live only in the
+conversation.
+
+Reply in the language the user is writing in. Write the documentation in the
+project's language (see *Documentation*).
+
+## Before the first round
+
+Establish these facts yourself — they are facts, not questions for me:
+
+- **Where the arc42 documentation lives.** Look for an existing arc42 set
+  (chapter files, an `arc42` folder, a document with the arc42 chapter
+  headings). If one exists, follow its location, file split and format
+  (Markdown or AsciiDoc). Otherwise the default is `docs/arc42/`, in Markdown.
+- **Which system this is about.** arc42 describes one system. If the repo holds
+  several arc42 sets, infer the one the topic belongs to; if it is unclear, make
+  it the first question of the first round. The `contexte` scope key settles it.
+- **The project's language**, from its existing documentation; failing that, the
+  user's language.
+- **What is already settled.** Read the existing glossary and every ADR. Treat
+  each *accepted* ADR as locked (see `verrouille` under *Scoping*).
+
+## Rounds and the frontier
+
+Map the subject as a **design tree**: every decision branches into the decisions
+that hang off it.
+
+Work the tree in **rounds**. The **frontier** is every decision whose
+prerequisites are already settled: the questions you can ask *now* without
+guessing at answers you haven't heard yet. By default, ask the whole frontier in
+one round, then wait for my answers before the next round.
+
+A question whose answer depends on another question still open in the same round
+belongs to a *later* round, not this one.
+
+Each round I answer reshapes the tree: settled decisions push the frontier
+outward and unblock the questions that depended on them. Write what the round
+resolved (see *Writing as you go*), then recompute the frontier before the next
+round.
+
+A calling skill may cap the size of a round — see *Scoping*. When the frontier
+is larger than the cap, ask the decisions that unblock the most others first and
+carry the rest over to the next round.
+
+## Format
+
+Number each question and give your recommended answer:
+
+```
+❓ **Q1** - **<question title>**: <question body, might be multiple paragraphs, including multiple choices>
+
+➡️ <your recommended answer>
+
+---
+
+❓ **Q2** - **<question title>**: <question body, might be multiple paragraphs, including multiple choices>
+
+➡️ <your recommended answer>
+```
+
+Word each question so that "yes" accepts your recommended answer.
+
+## Facts and decisions
+
+Finding *facts* is your job, never mine. When a frontier question needs a fact
+from the environment (code, documentation, tools), look it up rather than asking
+me. Where your platform lets you, dispatch a sub-agent with a fresh context
+window to find it, and don't block on it: a running exploration is an unsettled
+prerequisite, so only the questions downstream of it wait for its report; ask
+the rest of the frontier now. Where you cannot dispatch one, look it up yourself
+before the round.
+
+The *decisions* are mine — put each one to me and wait for my answer.
+
+## Sharpening the domain
+
+While the interview runs, actively challenge the language and the model:
+
+- **Challenge against the glossary.** When I use a term that conflicts with the
+  existing glossary, call it out at once: "The glossary defines *cancellation*
+  as X, but you seem to mean Y. Which is it?"
+- **Sharpen fuzzy language.** When I use a vague or overloaded term, propose a
+  precise canonical one: "By *account*, do you mean the Customer or the User?"
+- **Probe with scenarios.** When relationships between concepts are discussed,
+  invent concrete edge-case scenarios that force me to be precise about the
+  boundaries.
+- **Cross-reference with the code.** When I state how something works, check
+  whether the code agrees, and surface any contradiction as a question.
+
+## Writing as you go
+
+After each round, write everything that round resolved before asking the next
+one. Never batch writes until the end. Write by default, without asking: a file
+can be changed later, a decision lost from sight cannot. Never commit.
+
+Route each outcome as follows, using the formats in
+[ARC42-FORMAT.md](./ARC42-FORMAT.md):
+
+| What resolved | Where it goes |
+|---|---|
+| A term: the project's own word for a thing | The glossary, chapter 12 |
+| A decision that passes the three ADR gates | A new ADR, status *Accepted*, indexed in chapter 9 |
+| An ADR-worthy decision I cannot make yet | A new ADR, status *Proposed*, listing every option considered, indexed in chapter 9 |
+| Any other decision | The arc42 chapter it belongs to, with its exact value |
+| Any other question I cannot answer yet | Chapter 11, under *Open questions* |
+
+**The three ADR gates** — all three must hold, otherwise it is not an ADR:
+
+1. **Hard to reverse**: changing your mind later has a meaningful cost.
+2. **Surprising without context**: a future reader would wonder why.
+3. **The result of a real trade-off**: there were genuine alternatives.
+
+**Exact values.** When a decision carries an ordering guarantee, a negative
+requirement ("never X"), a number, a limit or a default, write it exactly as
+decided. Never soften it into general prose.
+
+**The glossary holds vocabulary only** — no implementation detail, no spec, no
+scratch notes.
+
+**Reopening an accepted ADR** happens only when I explicitly ask. The new ADR
+then supersedes the old one, and the old one's status becomes *Superseded by
+ADR-NNNN*.
+
+Create files and chapters lazily: only when they receive content. Never create
+an empty arc42 skeleton.
+
+## When it ends
+
+The session is done when the frontier is empty: every branch of the design tree
+visited, nothing left silently assumed. Then close in three steps:
+
+1. **Check the paper trail.** List every file created or modified in this
+   session. Compare it with what was resolved: every term, decision and open
+   question must have a written trace. Write any missing one now, and say so.
+2. **Recap.** Give a table of what was resolved and where each item was written
+   (file and chapter). List the ADRs left *Proposed* and the open questions
+   separately.
+3. **Next step.** Propose one concrete next step — for instance writing a spec,
+   implementing, or grilling an open question once it is unblocked.
+
+Do not act on the plan itself until I confirm we have reached a shared
+understanding.
+
+## Scoping
+
+Another skill may invoke this one with a scope block. When it does, honour it
+strictly. A scope may set:
+
+- **`profil`** — what the user knows. Any decision beyond their competence must
+  be *decided for them* and explained in plain terms rather than put to them as
+  a question. List these at the top of the round, marked as decided; they count
+  as settled when you recompute the frontier, and they are written like any
+  other decision.
+- **`max_questions_par_salve`** — the maximum number of questions in a round.
+  Never exceed it. With `1`, ask one question at a time.
+- **`sujets`** — the exhaustive list of topics this session must cover. Do not
+  wander outside it; other topics belong to other phases. The session ends when
+  the frontier within these topics is empty.
+- **`verrouille`** — decisions already settled. Never reopen them; treat them as
+  settled nodes of the tree and as constraints on everything that follows.
+  Accepted ADRs are added to it automatically.
+- **`vocabulaire`** — when set to plain language, define every technical term at
+  first use or avoid it entirely.
+- **`ecriture`** — how the documentation is written:
+  - `ecrire` (default): write as described in *Writing as you go*.
+  - `proposer`: list the writes the previous round produced at the top of the
+    next round, each worded so that "yes" applies it, and write only those I
+    accept.
+  - `rien`: write no file; the closing recap carries every outcome with the file
+    and chapter it would have gone to.
+- **`contexte`** — the system, and so the arc42 set, the session documents.
+
+When no scope block is given, behave as an unrestricted session with
+`ecriture: ecrire`.
+
+Never name a specific model or agent product in your questions or in the
+documentation: this skill runs on more than one platform.

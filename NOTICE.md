@@ -45,3 +45,33 @@ SOFTWARE.
   qui n'en offre pas, l'agent cherche lui-même avant la salve.
 - Ajout de la consigne de répondre dans la langue de l'utilisateur et de ne
   nommer aucun modèle ni produit d'agent.
+
+## `skills/shared/grill-with-docs`
+
+Inspiré des skills `grill-with-docs`, `grilling` et `domain-modeling` de
+[mattpocock/skills](https://github.com/mattpocock/skills), sous la licence MIT
+reproduite ci-dessus (Copyright (c) 2026 Matt Pocock).
+
+### Modifications apportées
+
+- Skill autonome : en amont, `grill-with-docs` n'était qu'un alias déléguant à
+  `grilling` et `domain-modeling`. La version d'ici embarque l'interrogation et
+  la discipline de modélisation, et ne dépend d'aucun autre skill.
+- Retrait de `disable-model-invocation: true` et reprise du bloc de cadrage de
+  `grill-me`, étendu des clés `ecriture` (`ecrire`, `proposer`, `rien`) et
+  `contexte`.
+- Documentation au format arc42 au lieu de `GLOSSARY.md` et `docs/adr/` : le
+  glossaire devient le chapitre 12 (tableau avec une colonne « À éviter »), les
+  ADR suivent le gabarit Statut / Contexte / Décision / Conséquences et sont
+  indexés au chapitre 9. `GLOSSARY-MAP.md` est remplacé par un jeu arc42 par
+  système.
+- Toute décision tranchée est écrite : celles qui ne sont ni un terme ni un ADR
+  vont dans le chapitre arc42 correspondant, avec leurs valeurs exactes ; les
+  questions sans réponse vont au chapitre 11, et une décision digne d'un ADR
+  mais non tranchée donne un ADR au statut « Proposé » listant les options.
+- Écriture par défaut sans demande d'accord, ADR compris ; les ADR acceptés
+  existants sont verrouillés et ne sont rouverts que sur demande explicite.
+- Clôture explicite : vérification de la trace écrite, récapitulatif des
+  emplacements, proposition d'une prochaine étape.
+- Écriture dans la langue du projet ; réponse dans la langue de l'utilisateur ;
+  aucun modèle ni produit d'agent nommé.
