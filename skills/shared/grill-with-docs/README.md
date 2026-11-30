@@ -4,7 +4,8 @@
 lui-même et d'un dépôt dans lequel écrire.
 
 Le même interrogatoire que [`grill-me`](../grill-me/) — arbre de décision,
-salves posant toute la frontière, recommandation pour chaque question — mais
+une seule question à la fois, options et recommandation validée par un simple
+« ok » — mais
 pointé sur un dépôt, et qui **écrit au fil de l'eau** tout ce qui est tranché
 dans la documentation **arc42** du projet. Rien de ce qui est décidé ne reste
 seulement dans la conversation.
@@ -27,7 +28,7 @@ sans fichier, utiliser `grill-me`.
 
 ## Ce qui est écrit, et où
 
-Après chaque salve, avant la suivante, sans demander d'accord. Rien n'est
+Après chaque réponse, avant la question suivante, sans demander d'accord. Rien n'est
 commité.
 
 | Ce qui est tranché | Destination |
@@ -64,8 +65,10 @@ n'est en cours, le skill :
    consigné ; en `proposer`, il soumet les dernières écritures en attente et
    distingue celles acceptées, refusées ou en suspens ; en `rien`, il vérifie
    que le récapitulatif porte chaque résultat et sa destination ;
-2. récapitule ce qui a été tranché et où chaque élément a été écrit, avec à part
-   les ADR *Proposés*, les questions ouvertes et les branches suspendues ;
+2. récapitule ce qui a été tranché, avec pour chaque élément sa destination
+   et son statut d'écriture (écrit, accepté, refusé, en suspens ou non écrit
+   selon `ecriture`), et à part les ADR *Proposés*, les questions ouvertes et
+   les branches suspendues ;
 3. propose une prochaine étape.
 
 ## Invocation par un autre skill
@@ -76,11 +79,10 @@ cadrage :
 | Clé | Effet |
 |---|---|
 | `profil` | Toute décision hors de portée de l'utilisateur est tranchée pour lui, expliquée et écrite |
-| `max_questions_par_salve` | Plafonne la taille d'une salve (par défaut : toute la frontière) |
 | `sujets` | Liste exhaustive des sujets que la session doit couvrir |
 | `verrouille` | Décisions déjà actées, à ne jamais rouvrir ; les ADR acceptés s'y ajoutent d'eux-mêmes |
 | `vocabulaire` | Impose de définir ou d'éviter tout terme technique |
-| `ecriture` | `ecrire` (défaut), `proposer` (chaque écriture est soumise à un « oui ») ou `rien` (tout part dans le récapitulatif) |
+| `ecriture` | `ecrire` (défaut), `proposer` (les écritures issues de chaque réponse sont soumises ensemble, validées par « ok ») ou `rien` (tout part dans le récapitulatif) |
 | `contexte` | Le système, donc le jeu arc42, que la session documente |
 
 ## Origine

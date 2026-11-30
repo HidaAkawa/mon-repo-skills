@@ -1,6 +1,6 @@
 ---
 name: grill-with-docs
-description: Grill the user relentlessly about a plan or design inside a repository and write everything that gets resolved into the project's arc42 documentation as the session goes — glossary terms, architecture decisions (ADRs), constraints, quality requirements and open questions. Use only when the user explicitly asks to grill with docs, to document a domain, its vocabulary or its architecture through an interview, or to write a glossary or ADR by grilling; for a grilling session that writes no files, use grill-me instead. Can also be invoked by other skills with a scope block.
+description: Grill the user relentlessly, one question at a time, about a plan or design inside a repository and write everything that gets resolved into the project's arc42 documentation as the session goes — glossary terms, architecture decisions (ADRs), constraints, quality requirements and open questions. Use only when the user explicitly asks to grill with docs, to document a domain, its vocabulary or its architecture through an interview, or to write a glossary or ADR by grilling; for a grilling session that writes no files, use grill-me instead. Can also be invoked by other skills with a scope block.
 ---
 
 # Grill with docs
@@ -11,9 +11,9 @@ moment it resolves. Nothing decided in this session may live only in the
 conversation.
 
 Reply in the language the user is writing in. Write the documentation in the
-project's language (see *Documentation*).
+project's language (see *Before the first question*).
 
-## Before the first round
+## Before the first question
 
 Establish these facts yourself — they are facts, not questions for me:
 
@@ -23,29 +23,27 @@ Establish these facts yourself — they are facts, not questions for me:
   (Markdown or AsciiDoc). Otherwise the default is `docs/arc42/`, in Markdown.
 - **Which system this is about.** arc42 describes one system. If the repo holds
   several arc42 sets, infer the one the topic belongs to; if it is unclear, make
-  it the first question of the first round. The `contexte` scope key settles it.
+  it the first question. The `contexte` scope key settles it.
 - **The project's language**, from its existing documentation; failing that, the
   user's language.
 - **What is already settled.** Read the existing glossary and every ADR. Treat
   each *accepted* ADR as locked (see `verrouille` under *Scoping*).
 
-## Rounds and the frontier
+## One question at a time
 
 Map the subject as a **design tree**: every decision branches into the decisions
 that hang off it.
 
-Work the tree in **rounds**. The **frontier** is every decision whose
-prerequisites are already settled: the questions you can ask *now* without
-guessing at answers you haven't heard yet. By default, ask the whole frontier in
-one round, then wait for my answers before the next round.
+Ask **exactly one question per message**, then stop and wait for my answer.
+Never bundle a second question, a sub-question or a "while we're at it" into the
+same message.
 
-A question whose answer depends on another question still open in the same round
-belongs to a *later* round, not this one.
-
-Each round I answer reshapes the tree: settled decisions push the frontier
-outward and unblock the questions that depended on them. Write what the round
-resolved (see *Writing as you go*), then recompute the frontier before the next
-round.
+The **frontier** is every decision whose prerequisites are already settled: the
+questions you can ask *now* without guessing at answers you haven't heard yet.
+Pick the next question from the frontier, choosing the decision that unblocks
+the most others. Every answer reshapes the tree: settled decisions push the
+frontier outward. Write what the answer resolved (see *Writing as you go*), then
+recompute the frontier before the next question.
 
 **Deferred decisions.** When I answer that I cannot decide yet, the decision is
 *deferred* for this session: write it down (see *Writing as you go*) with what
@@ -57,37 +55,51 @@ working the independent branches.
 being looked up, wait for that report and recompute the frontier. A frontier
 emptied only by a running lookup does not end the session.
 
-A calling skill may cap the size of a round — see *Scoping*. When the frontier
-is larger than the cap, ask the decisions that unblock the most others first and
-carry the rest over to the next round.
-
 ## Format
 
-Number each question and give your recommended answer:
+Number questions across the session (Q1, Q2, …). Whenever the decision has
+several sensible answers — including competing values for a name, a number or a
+limit, such as 30 or 90 days — lay out two to four mutually exclusive options,
+each with its main consequence or trade-off, then recommend one. Skip the
+options only when there is genuinely one sensible answer, and give it directly
+as the recommendation.
 
 ```
-❓ **Q1** - **<question title>**: <question body, might be multiple paragraphs, including multiple choices>
+❓ **Q<n> - <question title>**
 
-➡️ <your recommended answer>
+<the question, with the context needed to decide>
 
----
+- **A** - <option>: <consequence or trade-off>
+- **B** - <option>: <consequence or trade-off>
+- **C** - <option>: <consequence or trade-off>
 
-❓ **Q2** - **<question title>**: <question body, might be multiple paragraphs, including multiple choices>
+➡️ **Recommendation: <letter or answer>** - <why, in one or two sentences>
 
-➡️ <your recommended answer>
+<"Reply ok to accept, or pick another option or answer in your own words.", in the user's language>
 ```
 
-Word each question so that "yes" accepts your recommended answer.
+## Reading my answer
+
+- **"ok"** — or any plain acceptance such as "yes" or its equivalent in my
+  language — accepts your recommendation as stated. Do not ask me to confirm it
+  again.
+- **A letter** picks that option.
+- **Anything else** is my own answer. If it is ambiguous or conflicts with a
+  settled decision, the clarification is the next question.
+
+Open your next message with one line restating the settled (or deferred)
+decision and, once it is written, the file it went to; then ask the next
+question.
 
 ## Facts and decisions
 
-Finding *facts* is your job, never mine. When a frontier question needs a fact
+Finding *facts* is your job, never mine. When a question needs a fact
 from the environment (code, documentation, tools), look it up rather than asking
 me. Where your platform lets you, dispatch a sub-agent with a fresh context
 window to find it, and don't block on it: a running exploration is an unsettled
-prerequisite, so only the questions downstream of it wait for its report; ask
-the rest of the frontier now. Where you cannot dispatch one, look it up yourself
-before the round.
+prerequisite, so only the questions downstream of it wait for its report; keep
+asking from the rest of the frontier. Where you cannot dispatch one, look it up
+yourself before asking the question that needs it.
 
 The *decisions* are mine — put each one to me and wait for my answer.
 
@@ -108,8 +120,8 @@ While the interview runs, actively challenge the language and the model:
 
 ## Writing as you go
 
-After each round, write everything that round resolved before asking the next
-one. Never batch writes until the end. Write by default, without asking: a file
+After each answer, write everything it resolved before asking the next
+question. Never batch writes until the end. Write by default, without asking: a file
 can be changed later, a decision lost from sight cannot. Never commit.
 
 Route each outcome as follows, using the formats in
@@ -157,14 +169,16 @@ nothing left silently assumed. Then close in three steps:
      it with what was resolved — every term, decision, deferred decision and
      open question must have a written trace. Write any missing one now, and
      say so.
-   - `proposer`: submit the writes still awaiting an answer as a final round,
-     even though no question is left. Then report which writes were accepted
+   - `proposer`: submit the writes still awaiting an answer as a final
+     proposal, even though no question is left. Then report which writes were accepted
      and applied, refused, or left pending. Never write a refused or unanswered
      one.
    - `rien`: write nothing; check that the recap below carries every outcome
      with the file and chapter it would have gone to.
-2. **Recap.** Give a table of what was resolved and where each item was written
-   (file and chapter). List separately the ADRs left *Proposed*, the open
+2. **Recap.** Give a table of what was resolved with, for each item, its file
+   and chapter and its write status: written, or — under `proposer` and
+   `rien` — accepted and applied, refused, pending, or not written. Never
+   present a file as written unless it was. List separately the ADRs left *Proposed*, the open
    questions, and the branches suspended behind a deferred decision.
 3. **Next step.** Propose one concrete next step — for instance writing a spec,
    implementing, or grilling an open question once it is unblocked.
@@ -179,14 +193,13 @@ strictly. A scope may set:
 
 - **`profil`** — what the user knows. Any decision beyond their competence must
   be *decided for them* and explained in plain terms rather than put to them as
-  a question. List these at the top of the round, marked as decided; they count
-  as settled when you recompute the frontier, and they are written like any
-  other decision.
-- **`max_questions_par_salve`** — the maximum number of questions in a round.
-  Never exceed it. With `1`, ask one question at a time.
+  a question. State each one, marked as decided, before the next question; they
+  count as settled when you recompute the frontier, and they are written like
+  any other decision.
 - **`sujets`** — the exhaustive list of topics this session must cover. Do not
   wander outside it; other topics belong to other phases. The session ends when
-  the frontier within these topics is empty.
+  the frontier within these topics is empty and no lookup they depend on is
+  still running.
 - **`verrouille`** — decisions already settled. Never reopen them; treat them as
   settled nodes of the tree and as constraints on everything that follows.
   Accepted ADRs found in the project are locked the same way, with one
@@ -197,12 +210,16 @@ strictly. A scope may set:
   first use or avoid it entirely.
 - **`ecriture`** — how the documentation is written:
   - `ecrire` (default): write as described in *Writing as you go*.
-  - `proposer`: list the writes the previous round produced at the top of the
-    next round, each worded so that "yes" applies it, and write only those I
-    accept.
+  - `proposer`: after each answer, put the writes it produced to me as one
+    proposal — listed together, in place of the next question, so that "ok"
+    applies them all; I may instead name the ones to drop. Write only those I
+    accept, then ask the next question.
   - `rien`: write no file; the closing recap carries every outcome with the file
     and chapter it would have gone to.
 - **`contexte`** — the system, and so the arc42 set, the session documents.
+
+The one-question rhythm is fixed: a scope cannot widen it. A legacy
+`max_questions_par_salve` key is ignored.
 
 When no scope block is given, behave as an unrestricted session with
 `ecriture: ecrire`.

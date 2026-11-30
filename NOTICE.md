@@ -38,11 +38,14 @@ SOFTWARE.
 - Retrait de `disable-model-invocation: true`, afin que d'autres skills
   puissent invoquer l'interrogation eux-mêmes.
 - Ajout d'une section de cadrage, permettant à un skill appelant de moduler la
-  profondeur et le rythme des questions selon le profil de l'utilisateur.
-  `max_questions_par_salve` y plafonne la taille des salves amont ; les
-  décisions tranchées via `profil` comptent comme réglées dans la frontière.
+  profondeur des questions selon le profil de l'utilisateur ; les décisions
+  tranchées via `profil` comptent comme réglées dans la frontière.
+- Rythme fixé à une seule question à la fois, choisie dans la frontière parmi
+  celles qui débloquent le plus de décisions, avec des options (A, B, C…)
+  quand il y a de vraies alternatives et une recommandation validée par un
+  simple « ok ».
 - Recherche des faits par sous-agent rendue conditionnelle : sur une plateforme
-  qui n'en offre pas, l'agent cherche lui-même avant la salve.
+  qui n'en offre pas, l'agent cherche lui-même avant la question concernée.
 - Ajout de la consigne de répondre dans la langue de l'utilisateur et de ne
   nommer aucun modèle ni produit d'agent.
 
@@ -57,9 +60,9 @@ reproduite ci-dessus (Copyright (c) 2026 Matt Pocock).
 - Skill autonome : en amont, `grill-with-docs` n'était qu'un alias déléguant à
   `grilling` et `domain-modeling`. La version d'ici embarque l'interrogation et
   la discipline de modélisation, et ne dépend d'aucun autre skill.
-- Retrait de `disable-model-invocation: true` et reprise du bloc de cadrage de
-  `grill-me`, étendu des clés `ecriture` (`ecrire`, `proposer`, `rien`) et
-  `contexte`.
+- Retrait de `disable-model-invocation: true` et reprise du bloc de cadrage et
+  du rythme d'une question à la fois de `grill-me`, étendu des clés `ecriture`
+  (`ecrire`, `proposer`, `rien`) et `contexte`.
 - Documentation au format arc42 au lieu de `GLOSSARY.md` et `docs/adr/` : le
   glossaire devient le chapitre 12 (tableau avec une colonne « À éviter »), les
   ADR suivent le gabarit Statut / Contexte / Décision / Conséquences et sont
